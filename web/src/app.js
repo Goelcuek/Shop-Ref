@@ -1148,7 +1148,7 @@ function openSettings() {
 const TABS = [['mill', 'Milling'], ['drill', 'Drilling'], ['tap', 'Tapping'], ['turn', 'Turning'], ['ref', 'Reference']];
 
 function footer() {
-  return `<footer class="site">${esc(t('Same calculation engine as the Android app.'))} <a href="${RELEASES}">${esc(t('Download the Android app'))}</a> · <a href="${REPO}">GitHub</a></footer>`;
+  return `<footer class="site">${esc(t('Same calculation engine as the Android app.'))} <a href="${RELEASES}">${esc(t('Download the Android app'))}</a> · <a href="${REPO}">GitHub</a> · <a href="privacy.html">${esc(t('Privacy'))}</a></footer>`;
 }
 
 function renderHeader() {
@@ -1156,6 +1156,8 @@ function renderHeader() {
   document.getElementById('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${S.tab === id ? 'active' : ''}" data-tab="${id}">${esc(t(label))}</button>`).join('');
   document.getElementById('langSeg').innerHTML = [['en', 'EN'], ['tr', 'TR']].map(([id, l]) => `<button class="${S.lang === id ? 'on' : ''}" data-lang="${id}">${l}</button>`).join('');
   document.getElementById('unitSeg').innerHTML = [['METRIC', 'mm'], ['IMPERIAL', 'inch']].map(([id, l]) => `<button class="${S.units === id ? 'on' : ''}" data-units="${id}">${l}</button>`).join('');
+  const label = document.querySelector('#adbar .adlabel');
+  if (label) label.textContent = t('Advertisement');
   const sb = document.getElementById('settingsBtn');
   sb.title = t('Settings');
   sb.setAttribute('aria-label', t('Settings'));
@@ -1295,6 +1297,30 @@ document.addEventListener('focusout', (e) => {
 });
 
 
+// ------------------------------------------------------------------------------ ads
+
+/**
+ * One responsive AdSense banner in a strip below the app, outside the re-rendered views and away from
+ * the inputs. It loads only when site.json sets a client and slot and only on the site's own domain;
+ * consent in the EEA/UK is handled by Google's consent message configured in AdSense.
+ */
+function setupAds() {
+  const cfg = typeof SITE === 'object' ? SITE : {};
+  if (!cfg.adClient || !cfg.adSlot || !(cfg.adHosts || []).includes(location.hostname)) return;
+  const bar = document.getElementById('adbar');
+  bar.innerHTML = `<span class="adlabel"></span><ins class="adsbygoogle" data-ad-client="${esc(cfg.adClient)}" data-ad-slot="${esc(cfg.adSlot)}"
+    data-ad-format="horizontal" data-full-width-responsive="true"></ins>`;
+  document.body.classList.add('has-ads');
+  const script = document.createElement('script');
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  script.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + encodeURIComponent(cfg.adClient);
+  // Blocked or offline: give the space back to the app.
+  script.onerror = () => { document.body.classList.remove('has-ads'); bar.innerHTML = ''; };
+  document.head.appendChild(script);
+  (window.adsbygoogle = window.adsbygoogle || []).push({});
+}
+
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -1302,4 +1328,5 @@ window.addEventListener('resize', () => {
 });
 
 applyTheme();
+setupAds();
 render();

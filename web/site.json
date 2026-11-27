@@ -1,0 +1,8 @@
+{
+  "_comment": "Site settings baked into the page by web/build.py. Ads load only on the hosts derived from 'domain' (and 'www.' + domain), so other copies of the site stay ad-free. Leave 'client' empty to build without ads.",
+  "domain": "",
+  "adsense": {
+    "client": "",
+    "slot": ""
+  }
+}
