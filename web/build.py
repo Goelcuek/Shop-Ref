@@ -6,6 +6,7 @@ Build the engine first:  ./gradlew -p core compileProductionExecutableKotlinJs
 Usage:  python3 web/build.py [--engine PATH] [--out PATH]
 """
 import argparse
+import json
 import pathlib
 import re
 
@@ -30,11 +31,25 @@ def main() -> None:
     if not args.engine.exists():
         raise SystemExit(f"Engine not found: {args.engine}\nRun: ./gradlew -p core compileProductionExecutableKotlinJs")
 
+    site = json.loads((ROOT / "web" / "site.json").read_text(encoding="utf-8"))
+    domain = site.get("domain", "").strip().lower()
+    ads = site.get("adsense", {})
+    client = ads.get("client", "").strip()
+    config = {
+        "domain": domain,
+        "adClient": client,
+        "adSlot": ads.get("slot", "").strip(),
+        # Ads load only on the site's own domain, so other copies (e.g. GitHub Pages) stay ad-free.
+        "adHosts": [domain, "www." + domain] if domain else [],
+    }
+
     page = (SRC / "index.html").read_text(encoding="utf-8")
+    canonical = f'<link rel="canonical" href="https://{domain}/">\n' if domain else ""
+    page = page.replace("<!--HEAD-->\n", canonical)
     parts = {
         "/*STYLE*/": (SRC / "styles.css").read_text(encoding="utf-8").replace("</style", "<\\/style"),
         "/*ENGINE*/": script_safe(args.engine.read_text(encoding="utf-8")),
-        "/*APP*/": script_safe((SRC / "app.js").read_text(encoding="utf-8")),
+        "/*APP*/": "const SITE = " + script_safe(json.dumps(config)) + ";\n" + script_safe((SRC / "app.js").read_text(encoding="utf-8")),
     }
     for marker, content in parts.items():
         if page.count(marker) != 1:
@@ -43,6 +58,13 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page, encoding="utf-8")
+    (args.out.parent / "privacy.html").write_text((SRC / "privacy.html").read_text(encoding="utf-8"), encoding="utf-8")
+    # ads.txt declares Google as an authorised seller; the publisher id is the client id without "ca-".
+    ads_txt = args.out.parent / "ads.txt"
+    if client:
+        ads_txt.write_text(f"google.com, {client.removeprefix('ca-')}, DIRECT, f08c47fec0942fa0\n", encoding="utf-8")
+    elif ads_txt.exists():
+        ads_txt.unlink()
     print(f"Wrote {args.out.relative_to(ROOT) if args.out.is_relative_to(ROOT) else args.out} ({len(page.encode()) / 1024:.0f} KB)")
 
 

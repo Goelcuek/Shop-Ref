@@ -89,7 +89,7 @@ a { color: var(--accent-ink); }
 /* ---------------------------------------------------------------- app shell (desktop) */
 .shell {
   display: grid; grid-template-columns: var(--pane-w) minmax(0, 1fr);
-  height: calc(100vh - var(--header-h)); height: calc(100dvh - var(--header-h));
+  height: calc(100vh - var(--header-h) - var(--ad-h, 0px)); height: calc(100dvh - var(--header-h) - var(--ad-h, 0px));
   max-width: 1840px; margin: 0 auto;
 }
 .pane { overflow-y: auto; scrollbar-width: thin; min-height: 0; }
@@ -293,3 +293,20 @@ footer.site { text-align: center; color: var(--muted); font-size: 12px; padding:
   .pane { overflow: visible; }
   .kpis { position: static; }
 }
+
+/* ---------------------------------------------------------------- ad strip (only when ads are configured) */
+#adbar { display: none; }
+.has-ads { --ad-h: 104px; }
+.has-ads #adbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; height: var(--ad-h);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: var(--surface); border-top: 1px solid var(--line); padding: 4px 8px;
+}
+#adbar .adlabel { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+#adbar ins { display: block; width: 100%; max-width: 970px; height: 90px; }
+@media (max-width: 1000px) {
+  .has-ads { --ad-h: 72px; }
+  .has-ads body, body.has-ads { padding-bottom: var(--ad-h); }
+  #adbar ins { height: 50px; }
+}
+@media print { #adbar { display: none !important; } }

@@ -87,6 +87,18 @@ The **Website** workflow (`.github/workflows/pages.yml`) compiles the engine to 
 `web/dist/index.html`, runs a headless-Chromium smoke test and deploys it to GitHub Pages from the default
 branch. GitHub Pages must be enabled once with *Settings → Pages → Source: GitHub Actions*.
 
+### Hosting, domain and ads
+
+The same workflow also deploys to **Cloudflare Pages** (project `shop-ref`) once the repository has the
+`CLOUDFLARE_API_TOKEN` (permission: *Account → Cloudflare Pages → Edit*) and `CLOUDFLARE_ACCOUNT_ID` secrets;
+until then that job only prints a notice. The custom domain is added in the Cloudflare Pages project.
+
+`web/site.json` holds the site settings baked in at build time: `domain` (canonical URL and the only hosts
+where ads load) and the AdSense `client` (`ca-pub-…`) and `slot` ids. With a client set, the build writes
+`ads.txt`; the page shows one responsive banner in a strip below the app, away from the inputs. Consent for
+EEA/UK visitors comes from Google's consent message (AdSense → Privacy & messaging). `privacy.html` (EN/TR)
+is published next to the page and linked from the footer.
+
 ## Getting the APK
 
 Every push runs the **Android CI** workflow (`.github/workflows/android.yml`):
