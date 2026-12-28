@@ -65,6 +65,15 @@ const check = (cond, msg) => {
   await p.click('[data-reset="mill.speedPercent"]');
   check(await p.$eval('[data-fold="forces"]', (e) => e.open), 'opened rows stay open while inputs change');
 
+  check(await p.evaluate(async () => {
+    const row = () => document.querySelector('[data-fold="life"]');
+    row().querySelector('summary').click();
+    const input = document.querySelector('[data-num="mill.diameter"]');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => { setTimeout(r, 200); });
+    return row().open;
+  }), 'a row stays open when an input changes right after opening it');
+
   // Force chart: hover readout lists every series; a table view exists.
   await p.hover('#results .chart svg', { position: { x: 200, y: 80 } });
   check(await p.$eval('#results .chart .tip', (e) => e.style.display === 'block' && e.children.length === 5), 'chart hover shows angle + 4 series');

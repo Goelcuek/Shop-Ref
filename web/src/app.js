@@ -252,12 +252,19 @@ const more = (key, ...items) => `<details class="more" data-fold="${key}" ${open
 /** A small side calculator below the main inputs, closed until wanted. */
 const extra = (key, title, body) => `<details class="extra" data-fold="${key}" ${openFolds.has(key) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
 const tips = (list) => (list.length ? fold('tips', 'Tips', String(list.length), adviceHtml(list)) : '');
+function rememberFold(key, open) {
+  if (open) openFolds.add(key); else openFolds.delete(key);
+  store.set('open', [...openFolds]);
+}
 document.addEventListener('toggle', (e) => {
   const key = e.target.dataset && e.target.dataset.fold;
-  if (!key || !e.target.isConnected) return;
-  if (e.target.open) openFolds.add(key); else openFolds.delete(key);
-  store.set('open', [...openFolds]);
+  if (key && e.target.isConnected) rememberFold(key, e.target.open);
 }, true);
+// The toggle event arrives late; an input changed before it would redraw the row in its old state.
+document.addEventListener('click', (e) => {
+  const row = e.target.closest('summary') && e.target.closest('[data-fold]');
+  if (row) rememberFold(row.dataset.fold, !row.open);
+});
 
 function kpiHtml(items) {
   return items.filter(Boolean).map((it) => `<div class="kpi ${it.status || ''} ${it.cls || ''}"><div class="k">${esc(it.k)}</div>
