@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.sp
 import com.shopref.app.state.AppSettings
 import com.shopref.app.state.DrillingState
 import com.shopref.app.state.KeyValueStore
@@ -120,7 +121,7 @@ private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
                                 tab = t
                             },
                             icon = { Icon(t.icon, contentDescription = t.label) },
-                            label = { Text(t.label) },
+                            label = { Text(t.label, letterSpacing = 0.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,

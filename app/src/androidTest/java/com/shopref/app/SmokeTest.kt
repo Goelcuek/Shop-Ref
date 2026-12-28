@@ -110,6 +110,15 @@ class SmokeTest {
             if (tab != "REFERENCE") waitForDrawing()
             shot(tab.lowercase())
         }
+        rule.onNodeWithTag("tab_MILL").performClick()
+        fun night(mode: String) = instrumentation.uiAutomation.executeShellCommand("cmd uimode night $mode").close()
+        try {
+            night("yes")
+            Thread.sleep(5000)
+            shot("dark")
+        } finally {
+            night("no")
+        }
     }
 
     @Test
