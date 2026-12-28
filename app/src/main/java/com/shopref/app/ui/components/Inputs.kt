@@ -14,9 +14,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.shopref.app.ui.theme.LocalPanelColors
 import com.shopref.core.units.Conversions
 import com.shopref.core.units.Quantity
 import com.shopref.core.units.UnitSystem
@@ -90,6 +93,7 @@ fun NumberField(
     val unitLabel = quantity.label(units)
 
     OutlinedTextField(
+        colors = fieldColors(),
         value = text,
         onValueChange = { newText ->
             text = newText
@@ -130,6 +134,7 @@ fun IntField(label: String, value: Int, onValueChange: (Int) -> Unit, modifier: 
         if (text.toIntOrNull() != value) text = value.toString()
     }
     OutlinedTextField(
+        colors = fieldColors(),
         value = text,
         onValueChange = { t ->
             text = t.filter { it.isDigit() }.take(3)
@@ -157,6 +162,7 @@ fun <T> Dropdown(
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
         OutlinedTextField(
+        colors = fieldColors(),
             value = optionLabel(selected),
             onValueChange = {},
             readOnly = true,
@@ -223,4 +229,11 @@ fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modi
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+/** Input boxes stand out from the panel they sit on. */
+@Composable
+fun fieldColors(): TextFieldColors {
+    val field = LocalPanelColors.current.field
+    return OutlinedTextFieldDefaults.colors(focusedContainerColor = field, unfocusedContainerColor = field, errorContainerColor = field)
 }

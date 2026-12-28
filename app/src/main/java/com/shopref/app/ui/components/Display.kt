@@ -1,5 +1,6 @@
 package com.shopref.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,13 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,11 +46,21 @@ import com.shopref.core.units.UnitSystem
 import com.shopref.core.units.formatSignificant
 import kotlin.math.roundToInt
 
+/** Flat framed panel, the one container used across the app. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Surface(
+        Modifier.fillMaxWidth().clip(shape).then(modifier), shape = shape, color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), content = content,
+    )
+}
+
 @Composable
 fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    ElevatedCard(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    Panel(modifier) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }
@@ -60,9 +70,10 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composab
 @Composable
 fun FoldCard(title: String, headline: String, valueColor: Color? = null, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    Panel {
+      Column {
         Row(
-            Modifier.fillMaxWidth().clickable { open = !open }.padding(16.dp),
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -74,8 +85,9 @@ fun FoldCard(title: String, headline: String, valueColor: Color? = null, content
             )
         }
         if (open) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
+      }
     }
 }
 
@@ -170,7 +182,7 @@ fun AdviceItem(advice: Advice) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(bg)
             .padding(10.dp),
         verticalAlignment = Alignment.Top,
@@ -192,7 +204,7 @@ fun IsoBadge(group: IsoGroup, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(28.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(color),
         contentAlignment = Alignment.Center,
     ) {
@@ -236,44 +248,42 @@ fun summaryWarnColor(ratio: Double): Color? = when {
 }
 
 /**
- * Results bar pinned above the scrolling inputs, so the key numbers stay visible while
- * parameters are edited. Items are laid out three per row.
+ * Results bar pinned above the scrolling inputs, so the key numbers stay visible while parameters
+ * are edited: the first two (spindle speed and feed) large, the rest in one row below.
  */
 @Composable
 fun SummaryBar(items: List<SummaryItem>, modifier: Modifier = Modifier) {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shadowElevation = 4.dp,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { SummaryCell(it, Modifier.weight(1f)) }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
+    Surface(modifier.fillMaxWidth().testTag("readout"), color = MaterialTheme.colorScheme.surface) {
+        Column {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                items.take(2).forEach { MainReadout(it, Modifier.weight(1f)) }
             }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items.drop(2).forEach { SmallReadout(it, Modifier.weight(1f)) }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
     }
 }
 
 @Composable
-private fun SummaryCell(item: SummaryItem, modifier: Modifier = Modifier) {
-    val fg = MaterialTheme.colorScheme.onPrimaryContainer
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(item.label, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f), maxLines = 1)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                item.value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = item.color ?: fg,
-                maxLines = 1,
-            )
-            if (item.unit.isNotEmpty()) {
-                Spacer(Modifier.width(3.dp))
-                Text(item.unit, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
-            }
+private fun MainReadout(item: SummaryItem, modifier: Modifier) {
+    Column(modifier) {
+        Text(item.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row {
+            Text(item.value, style = MaterialTheme.typography.headlineLarge, color = item.color ?: MaterialTheme.colorScheme.onSurface, maxLines = 1, modifier = Modifier.alignByBaseline())
+            Spacer(Modifier.width(4.dp))
+            Text(item.unit, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.alignByBaseline())
         }
+    }
+}
+
+@Composable
+private fun SmallReadout(item: SummaryItem, modifier: Modifier) {
+    Column(modifier) {
+        Text(item.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(item.value, style = MaterialTheme.typography.titleMedium, color = item.color ?: MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        Text(item.unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }

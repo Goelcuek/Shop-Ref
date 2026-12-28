@@ -22,6 +22,7 @@ import com.shopref.app.ui.components.FieldRow
 import com.shopref.app.ui.components.NumberField
 import com.shopref.app.ui.components.SectionCard
 import com.shopref.app.ui.components.SmallNote
+import com.shopref.app.ui.components.fieldColors
 import com.shopref.core.tooling.ChipLoadLevel
 import com.shopref.core.tooling.Machine
 import com.shopref.core.tooling.Rigidity
@@ -60,6 +61,7 @@ fun SettingsScreen(settings: AppSettings, modifier: Modifier = Modifier) {
                     "catalogue data (see Reference → Formulas & references). Always follow your tool manufacturer's " +
                     "data, start conservatively and watch the cut. Forces assume a rigid tool without runout or chatter.",
             )
+            SmallNote("Lettering: Barlow, © 2017 The Barlow Project Authors, SIL Open Font License 1.1.")
         }
     }
 }
@@ -71,6 +73,7 @@ private fun MachineEditor(title: String, machine: Machine, units: UnitSystem, on
             optionLabel = { it.name },
         )
         OutlinedTextField(
+            colors = fieldColors(),
             value = machine.name,
             onValueChange = { onChange(machine.copy(name = it)) },
             label = { Text("Name") },
