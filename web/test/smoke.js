@@ -11,7 +11,7 @@ const check = (cond, msg) => {
 };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const errors = [];
   const open = async (width, height) => {
     const page = await browser.newPage({ viewport: { width, height } });
@@ -21,8 +21,8 @@ const check = (cond, msg) => {
     return page;
   };
   const p = await open(1440, 900);
-  const tile = (i) => p.$eval(`#kpis .kpi:nth-child(${i}) .v`, (e) => e.firstChild.textContent);
-  const lifeMin = () => p.$eval('#kpis .kpi:nth-child(6) .v', (e) => +e.firstChild.textContent);
+  const tile = (i) => p.$eval(`#kpis .ro:nth-child(${i}) b`, (e) => e.textContent);
+  const lifeMin = () => p.$eval('#kpis .ro:nth-child(6) b', (e) => +e.textContent);
   const blur = () => p.click('footer.site');
 
   // Every calculator and reference page renders, in both unit systems.
@@ -49,7 +49,7 @@ const check = (cond, msg) => {
   check(rpm1 > rpm0 * 1.5, `rpm rises when diameter 12 → 6 mm (${rpm0} → ${rpm1})`);
   const openRow = (key) => p.click(`[data-fold="${key}"] > summary`);
   await openRow('forces');
-  await p.$eval('.right', (e) => { e.scrollTop = 900; });
+  await p.$eval('.details', (e) => { e.scrollTop = 900; });
   const top = await p.$eval('#kpis', (e) => e.getBoundingClientRect().top);
   check(top >= 50 && top <= 60, `key numbers stay pinned while results scroll (top ${top})`);
   check(await p.evaluate(() => window.scrollY) === 0, 'desktop page itself does not scroll');
@@ -66,7 +66,7 @@ const check = (cond, msg) => {
   check(await p.$eval('[data-fold="forces"]', (e) => e.open), 'opened rows stay open while inputs change');
 
   // Force chart: hover readout lists every series; a table view exists.
-  await p.hover('#results .chart svg', { position: { x: 300, y: 80 } });
+  await p.hover('#results .chart svg', { position: { x: 200, y: 80 } });
   check(await p.$eval('#results .chart .tip', (e) => e.style.display === 'block' && e.children.length === 5), 'chart hover shows angle + 4 series');
   check(await p.$$eval('#results .chart details tbody tr', (r) => r.length) >= 20, 'chart has a table view');
 
@@ -116,26 +116,54 @@ const check = (cond, msg) => {
 
   // Every milling cutter calculates; insert cutters get their own fields and defaults.
   await p.click('[data-tab="mill"]');
-  const types = await p.$$eval('[data-sel="mill.toolType"] option', (o) => o.map((x) => x.value));
+  const pickTool = async (id) => { await p.click('[data-action="tool"]'); await p.click(`[data-tool="${id}"]`); };
+  await p.click('[data-action="tool"]');
+  const types = await p.$$eval('[data-tool]', (o) => o.map((x) => x.dataset.tool));
+  check(await p.$$eval('.tooltile img', (i) => new Set(i.map((x) => x.src)).size) === types.length, 'the tool picker shows a different picture for every cutter');
+  await p.keyboard.press('Escape');
+  check(await p.$('.modal') === null, 'Escape closes the tool picker');
   check(types.length >= 12, `${types.length} milling cutter types`);
   for (const id of types) {
-    await p.selectOption('[data-sel="mill.toolType"]', id);
-    const ok = await p.$$eval('#kpis .kpi .v', (v) => v.length === 6 && v.every((x) => /\d/.test(x.textContent)));
+    await pickTool(id);
+    const ok = await p.$$eval('#kpis .ro .v', (v) => v.length === 6 && v.every((x) => /\d/.test(x.textContent)));
     check(ok, `${id} calculates`);
   }
-  await p.selectOption('[data-sel="mill.toolType"]', 'FACE_MILL_45');
+  await pickTool('FACE_MILL_45');
   check(await p.inputValue('[data-num="mill.diameter"]') === '63', 'face mill loads its 63 mm default');
   check(await p.$('[data-num="mill.stickout"]') === null, 'shell mill has no stick-out field');
   check(await p.$('[data-num="mill.insertSize"]') !== null, 'insert size field shown');
   check(/1\.41×/.test(await p.textContent('#results')), '45° lead gives √2 chip thinning');
-  await p.selectOption('[data-sel="mill.toolType"]', 'SQUARE_END');
+  await pickTool('SQUARE_END');
+  for (const [tab, id] of [['drill', 'REAMER'], ['tap', 'FORM'], ['turn', 'CERAMIC']]) {
+    await p.click(`[data-tab="${tab}"]`);
+    await p.click('[data-action="tool"]');
+    const t = await p.$(`[data-tool^="${id}"]`) || await p.$('.tooltile:not(.on)');
+    const name = (await t.innerText()).trim();
+    await t.click();
+    check((await p.textContent('[data-action="tool"] .name')) === name, `${tab}: picking "${name}" selects it`);
+  }
+  await p.reload();
+  await p.click('[data-tab="mill"]');
+
+  // The 3D view draws, its dimensions follow the inputs, and clicking one goes to its input.
+  await p.waitForTimeout(300);
+  check(await p.$eval('body', (b) => !b.classList.contains('no-gl')), '3D view starts');
+  await p.click('[data-dim="ae"]');
+  check(await p.evaluate(() => document.activeElement.dataset.num) === 'mill.ae', 'clicking a dimension focuses its input');
+  await p.keyboard.type('2');
+  check(await p.textContent('[data-dim="ae"] b') === '2 mm', 'the drawing shows the typed width of cut');
+  await p.click('.stage canvas', { position: { x: 20, y: 20 } });
+  check(await p.$eval('[data-num="mill.ae"]', (e) => { e.dataset.same = '1'; return true; }), 'width of cut field present');
+  await p.click('.panel .card h3');
+  check(await p.$eval('[data-num="mill.ae"]', (e) => e.dataset.same === '1'), 'clicking the page does not rebuild the form');
+  await p.fill('[data-num="mill.ae"]', '');
 
   // A typed cutting speed replaces the recommendation; clearing it brings the recommendation back.
   await p.click('[data-tab="turn"]');
   await p.click('[data-units="IMPERIAL"]');
   const autoVc = await p.getAttribute('[data-num="turn.cuttingSpeed"]', 'placeholder');
   await p.fill('[data-num="turn.cuttingSpeed"]', '600');
-  check(await p.$eval('#kpis .kpi:nth-child(3) .v', (e) => e.firstChild.textContent) === '600', `typed 600 SFM is used (auto was ${autoVc})`);
+  check(await p.$eval('#kpis .ro:nth-child(3) b', (e) => e.textContent) === '600', `typed 600 SFM is used (auto was ${autoVc})`);
   check(await p.$eval('[data-range="turn.speedPercent"]', (e) => e.disabled), 'speed override disabled while a speed is typed');
   await p.fill('[data-num="turn.cuttingSpeed"]', '');
   check(await p.$eval('[data-range="turn.speedPercent"]', (e) => !e.disabled), 'clearing the speed re-enables the override');
@@ -147,7 +175,7 @@ const check = (cond, msg) => {
   await p.click('[data-action="material"]');
   await p.fill('#matSearch', 'inconel 718');
   await p.click('.matrow');
-  check((await p.textContent('.matsel .name')).includes('Nickel alloy'), 'material picker selects Inconel 718');
+  check((await p.textContent('[data-action="material"] .name')).includes('Nickel alloy'), 'material picker selects Inconel 718');
 
   // Settings, inputs and opened rows survive a reload; warnings are always visible.
   await p.click('[data-units="IMPERIAL"]');
@@ -161,10 +189,20 @@ const check = (cond, msg) => {
   // Phone width: no horizontal page scroll.
   const m = await open(390, 844);
   check(await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal scroll at 390 px');
-  check(await m.$$eval('#kpis .kpi', (k) => k.filter((e) => e.offsetParent).length) === 6, 'six key numbers on a phone');
+  check(await m.$$eval('#kpis .ro', (k) => k.filter((e) => e.offsetParent).length) === 6, 'six key numbers on a phone');
   await m.evaluate(() => window.scrollTo(0, 1500));
   const mtop = await m.$eval('#kpis', (e) => e.getBoundingClientRect().top);
   check(mtop > 0 && mtop < 120, `phone key numbers stay pinned (top ${mtop})`);
+
+  // Without WebGL the calculator and the picker still work.
+  const plain = await chromium.launch({ args: ['--disable-3d-apis'] });
+  const q = await plain.newPage();
+  q.on('pageerror', (e) => errors.push('no WebGL: ' + e.message));
+  await q.goto('file://' + path.resolve(process.argv[2] || 'web/dist/index.html'));
+  await q.click('[data-action="tool"]');
+  await q.click('[data-tool="BALL_END"]');
+  check(await q.$eval('body', (b) => b.classList.contains('no-gl')) && /\d/.test(await q.textContent('#kpis .ro b')), 'works without WebGL');
+  await plain.close();
 
   check(errors.length === 0, 'no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

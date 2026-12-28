@@ -736,12 +736,464 @@ function keepScroll(viewKey, renderFn) {
 function renderCalc() {
   const c = CALCS[S.tab];
   keepScroll('calc:' + S.tab, () => {
-    document.getElementById('view').innerHTML = `<div class="shell">
-      <aside class="pane inputs-pane" aria-label="Inputs">${c.inputs()}</aside>
-      <section class="pane right" aria-live="polite"><div class="kpis" id="kpis"></div><div class="alerts advice" id="alerts"></div>
-        <div class="rgrid" id="results"></div>${footer()}</section></div>`;
+    try { lastResult = c.compute(); } catch (e) { console.error(e); }
+    document.getElementById('view').innerHTML = `<div class="work" data-calc="${S.tab}">
+      <section class="readout" id="kpis" aria-label="Results" aria-live="polite"></section>
+      <div class="alerts" id="alerts"></div>
+      <div class="stage"><svg id="dimlines" aria-hidden="true"></svg>${tagHtml()}</div>
+      <aside class="pane inputs-pane panel">${panelHtml(c)}</aside>
+      <aside class="pane details"><div class="rgrid" id="results"></div>${footer()}</aside></div>`;
+    document.querySelector('.stage').prepend(Scene.canvas);
     recompute();
   });
+}
+
+// ------------------------------------------------------------------------------ 3D scene of the cut (WebGL2, no libraries)
+const V = {
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+};
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
+
+/** Grid surface p(i,j) as triangles; corners sharper than ~45° stay crisp because only similar faces share a normal. */
+function surf(nu, nv, p, out = []) {
+  const P = []; for (let j = 0; j <= nv; j += 1) for (let i = 0; i <= nu; i += 1) P.push(p(i / nu, j / nv, i, j));
+  const at = (i, j) => P[j * (nu + 1) + i];
+  const closed = Math.hypot(...V.sub(at(0, nv >> 1), at(nu, nv >> 1))) < 1e-4;
+  const F = [];
+  for (let j = 0; j < nv; j += 1) for (let i = 0; i < nu; i += 1) {
+    const n = V.cross(V.sub(at(i + 1, j + 1), at(i, j)), V.sub(at(i, j + 1), at(i + 1, j)));
+    const l = Math.hypot(...n); F.push(l < 1e-9 ? null : [n[0] / l, n[1] / l, n[2] / l]);
+  }
+  const face = (i, j) => { if (closed) i = (i + nu) % nu; return i < 0 || j < 0 || i >= nu || j >= nv ? null : F[j * nu + i]; };
+  for (let j = 0; j < nv; j += 1) for (let i = 0; i < nu; i += 1) {
+    const f = face(i, j); if (!f) continue;
+    const c = (di, dj) => {
+      let x = 0; let y = 0; let z = 0;
+      for (let b = -1; b <= 0; b += 1) for (let a = -1; a <= 0; a += 1) { const g = face(i + di + a, j + dj + b); if (g && V.dot(g, f) > 0.7) { x += g[0]; y += g[1]; z += g[2]; } }
+      return [...at(i + di, j + dj), ...V.norm([x, y, z])];
+    };
+    const A = c(0, 0); const B = c(1, 0); const C = c(1, 1); const D = c(0, 1);
+    out.push(...A, ...B, ...C, ...A, ...C, ...D);
+  }
+  return out;
+}
+const quad = (a, b, c, d, out) => { const n = V.norm(V.cross(V.sub(c, a), V.sub(d, b))); for (const v of [a, b, c, a, c, d]) out.push(...v, ...n); return out; };
+/** Flat polygon (ear clipping); `map` lifts 2D points to 3D, `n` is the face normal. */
+function poly(pts, map, n, out) {
+  const area = pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
+  const L = area > 0 ? pts.slice() : pts.slice().reverse();
+  const cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  let guard = 0;
+  while (L.length > 2 && guard < 4000) {
+    let cut = false;
+    for (let i = 0; i < L.length; i += 1) {
+      guard += 1;
+      const a = L[(i + L.length - 1) % L.length]; const b = L[i]; const c = L[(i + 1) % L.length];
+      const k = cr(a, b, c);
+      if (k < -1e-12) continue;
+      if (k > 1e-12 && L.some((p) => p !== a && p !== b && p !== c && cr(a, b, p) > 1e-9 && cr(b, c, p) > 1e-9 && cr(c, a, p) > 1e-9)) continue;
+      if (k > 1e-12) for (const v of [a, b, c]) out.push(...map(v), ...n);
+      L.splice(i, 1); cut = true; break;
+    }
+    if (!cut) break;
+  }
+  return out;
+}
+function box(x0, x1, y0, y1, z0, z1, out = []) {
+  const p = (x, y, z) => [x ? x1 : x0, y ? y1 : y0, z ? z1 : z0];
+  quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1), out); quad(p(1, 1, 0), p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), out);
+  quad(p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1), out); quad(p(0, 1, 0), p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), out);
+  quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1), out); quad(p(0, 1, 0), p(1, 1, 0), p(1, 0, 0), p(0, 0, 0), out);
+  return out;
+}
+/** Prism of a 2D polygon with a small bevel. */
+function prism(pts, h, bevel, map, out = []) {
+  const c = pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length], [0, 0]);
+  const inset = pts.map((p) => { const d = Math.hypot(p[0] - c[0], p[1] - c[1]); return [c[0] + (p[0] - c[0]) * (1 - bevel / d), c[1] + (p[1] - c[1]) * (1 - bevel / d)]; });
+  const m = (p, z) => map([p[0], p[1], z]);
+  const nrm = (a, b, cc) => V.norm(V.cross(V.sub(b, a), V.sub(cc, a)));
+  for (let i = 0; i < pts.length; i += 1) {
+    const j = (i + 1) % pts.length;
+    quad(m(pts[i], bevel), m(pts[j], bevel), m(pts[j], h - bevel), m(pts[i], h - bevel), out);
+    quad(m(pts[i], h - bevel), m(pts[j], h - bevel), m(inset[j], h), m(inset[i], h), out);
+    quad(m(inset[i], 0), m(inset[j], 0), m(pts[j], bevel), m(pts[i], bevel), out);
+  }
+  poly(inset, (p) => m(p, h), nrm(m(inset[0], h), m(inset[1], h), m(inset[2], h)), out);
+  poly(inset, (p) => m(p, 0), nrm(m(inset[2], 0), m(inset[1], 0), m(inset[0], 0)), out);
+  return out;
+}
+const lathe = (prof, seg = 72, out = []) => surf(seg, prof.length - 1, (u, v, i, j) => { const a = u * TAU; const [r, z] = prof[j]; return [Math.cos(a) * r, Math.sin(a) * r, z]; }, out);
+
+/** Flute cross-section: 1 on the land, dropping into the gullet and rising steeply to the cutting edge. */
+function section(p, core, land) {
+  if (p < land) return 1 - 0.025 * (p / land);
+  const g = (p - land) / (1 - land);
+  const u = g < 0.66 ? Math.cos((g / 0.66) * Math.PI / 2) ** 1.5 : ((g - 0.66) / 0.34) ** 1.6;
+  return core + (0.975 + 0.025 * g - core) * u;
+}
+/** A fluted tool: envelope [radius, height, how much of the flute form], n flutes, twist per unit height. */
+function fluted(env, n, twist, core, land, extraR, out = []) {
+  const per = clamp(Math.round(150 / n), 12, 40);
+  return surf(n * per, env.length - 1, (u, v, i, j) => {
+    const [rho, z, mix] = env[j]; const a = u * TAU + twist * z; const s = section((u * n) % 1, core, land);
+    let r = rho * (1 + (s - 1) * mix); if (extraR) r *= extraR(u, z);
+    return [Math.cos(a) * r, Math.sin(a) * r, z + (z < 0.5 ? (1 - s) * 0.35 * rho * mix * Math.max(0, 1 - z * 2) : 0)];
+  }, out);
+}
+/** Resamples an outline so long straight stretches carry enough rows for the helix. */
+function dense(env, step) {
+  const o = [env[0]];
+  for (let i = 1; i < env.length; i += 1) {
+    const a = env[i - 1]; const b = env[i]; const k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let q = 1; q <= k; q += 1) o.push(a.map((v, m) => v + (b[m] - v) * (q / k)));
+  }
+  return o;
+}
+
+const hex = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2);
+/** Coatings and workpieces wear their real colours. metal: 1 = bare metal, 0 = matte. */
+const COAT = {
+  UNCOATED: ['#c9ccd0', 0.2], TIN: ['#e2b04a', 0.22], TICN: ['#7d7f92', 0.24], TIALN: ['#5b4a63', 0.26], ALTIN: ['#4a4653', 0.26], ALCRN: ['#787d84', 0.3],
+  ALTISIN: ['#b06a3c', 0.24], ZRN: ['#ddc888', 0.22], TIB2: ['#b4bac0', 0.18], DLC: ['#33363b', 0.12], DIAMOND: ['#55595e', 0.45],
+};
+function stockLook() {
+  const m = MAT[S.material]; const t = (m.family + ' ' + m.name).toLowerCase(); const has = (...w) => w.some((x) => t.includes(x));
+  if (has('brass')) return ['#dcb35c', 0.26, 1]; if (has('bronze')) return ['#c08a52', 0.28, 1]; if (has('copper')) return ['#d98a62', 0.24, 1];
+  if (has('graphite')) return ['#3a3c3f', 0.6, 0.35]; if (has('plastic', 'acetal', 'nylon', 'peek', 'polymer', 'thermoplastic')) return ['#e9e7dd', 0.7, 0];
+  if (has('composite', 'cfrp', 'fibre', 'fiber', 'carbon-fib')) return ['#2c2f31', 0.5, 0.2];
+  if (has('alumin', 'magnes')) return ['#e6e9ec', 0.24, 1]; if (has('titan')) return ['#a8a39c', 0.32, 1];
+  if (has('cast iron', 'iron')) return ['#83868a', 0.5, 0.85]; if (has('nickel', 'cobalt', 'superalloy')) return ['#b9b3a4', 0.3, 1];
+  if (has('stainless')) return ['#cdd0d2', 0.2, 1]; if (has('harden', 'tool steel')) return ['#969ba3', 0.24, 1];
+  return ['#b3b9bf', 0.3, 1];
+}
+const HOLDER = ['#2b2f33', 0.3, 0.9]; const STEEL = ['#d2d6da', 0.18, 1]; const INSERT = ['#d9a441', 0.24, 1];
+
+// Each builder works in units of the tool (or workpiece) radius, returns parts, and names the dimensions to draw.
+const BUILD = {
+  mill(r) {
+    const i = IN.mill; const R = i.diameter / 2; const T = MILL_TYPE[i.toolType]; const arbor = r.arborMounted; const parts = []; const n = clamp(i.flutes, 1, 24);
+    const L = clamp((arbor ? R * 1.25 : (i.stickout || r.stickoutAuto)) / R, 0.9, 24); const ap = clamp(r.ap / R, 0.02, L); const ae = clamp(r.ae / R, 0.02, 2);
+    const coat = T.indexable ? null : COAT[i.coating]; const hss = HSS_IDS.includes(i.toolMaterial); const type = i.toolType;
+    const tip = type === 'CHAMFER' ? clamp((i.chamferTipDiameter || 0) / 2 / R, 0.04, 0.9) : 0; const tan = Math.tan((clamp(i.chamferAngle || 90, 20, 170) * Math.PI) / 360);
+    const cr = type === 'BALL_END' ? 1 : type === 'CORNER_RADIUS' ? clamp(i.cornerRadius / R, 0.01, 1) : 0.015;
+    // radius of the cutter at height z
+    const rho = (z) => (type === 'CHAMFER' ? Math.min(1, tip + z * tan) : z < cr ? 1 - cr + Math.sqrt(Math.max(0, cr * cr - (cr - z) ** 2)) : 1);
+    if (!T.indexable) {
+      const fl = clamp((i.fluteLength || r.fluteLengthAuto) / R, 0.3, L - 0.1); const env = [[0.001, 0, 1]];
+      if (type === 'CHAMFER') env.push([tip, 0, 1], [1, (1 - tip) / tan, 1]); else for (let k = 0; k <= 10; k += 1) { const a = (k / 10) * Math.PI / 2; env.push([1 - cr + cr * Math.sin(a), cr * (1 - Math.cos(a)), 1]); }
+      const zf = Math.max(env[env.length - 1][1] + 0.05, fl); env.push([1, zf, 1], [1, Math.min(zf + 0.7, L), 0], [1, L + 0.4, 0]);
+      const rough = type === 'ROUGHING_END'; const hel = Math.tan((clamp(i.helixDeg || 0, 0, 60) * Math.PI) / 180);
+      parts.push({ v: fluted(dense(env, rough ? 0.05 : 0.13), n, hel, n <= 3 ? 0.5 : n <= 5 ? 0.6 : 0.72, n <= 3 ? 0.2 : 0.26, rough ? (u, z) => 1 - (z < zf ? 0.035 * (0.5 + 0.5 * Math.cos(z * 34)) : 0) : null), look: [coat[0], coat[1], 1], spin: 1, tool: 1 });
+      if (hss && i.coating === 'UNCOATED') parts[0].look = ['#bdb8ae', 0.24, 1];
+    } else {
+      const disc = type === 'DISC'; const bh = disc ? ap : Math.min(L, arbor ? 1.25 : 1.15); const is = clamp((i.insertSize || r.insertSizeAuto || R * 0.4) / R, 0.12, 0.7); const w = disc ? Math.min(0.32, 2 / n) : Math.min(is, 3.4 / n);
+      const bodyR = 0.95; const env = disc ? [[0.001, 0.02, 0], [0.4, 0.02, 0], [bodyR, 0.02, 1], [bodyR, bh - 0.02, 1], [0.42, bh - 0.02, 0], [0.42, L + 0.3, 0]]
+        : [[0.001, 0.05, 0], [0.45, 0.05, 0], [bodyR - 0.04, 0.05, 1], [bodyR, 0.09, 1], [bodyR, Math.min(bh * 0.8, w * 1.7), 1], [bodyR, Math.min(bh, w * 1.7 + 0.12), 0], [arbor ? bodyR * 0.86 : bodyR, bh, 0], [arbor ? bodyR * 0.86 : bodyR, L + 0.3, 0]];
+      parts.push({ v: fluted(dense(env, 0.12), n, 0.1, disc ? 0.8 : 0.66, 0.5), look: ['#6d7378', 0.34, 1], spin: 1, tool: 1 });
+      const ins = []; const lead = ((r.leadAngleDeg || 90) * Math.PI) / 180; const round = type === 'ROUND_INSERT'; const h = disc ? ap : w;
+      for (let k = 0; k < n; k += 1) {
+        const a = (k / n) * TAU + 0.02; const c = Math.cos(a); const s = Math.sin(a); let pts;
+        if (round) pts = Array.from({ length: 22 }, (_, q) => [1 - w / 2 + Math.cos((q / 22) * TAU) * w / 2, w / 2 + Math.sin((q / 22) * TAU) * w / 2]);
+        else if (disc) pts = [[1 - w * 0.8, 0], [1, 0], [1, h], [1 - w * 0.8, h]];
+        else { const q = Math.min(lead, Math.PI / 2); const cc = Math.cos(q); const ss = Math.sin(q); const x0 = 1 - cc * w; pts = [[x0, 0], [1, ss * w], [1 - ss * w, ss * w + cc * w], [x0 - ss * w, cc * w]]; }
+        const th = clamp(w * 0.3, 0.05, 0.16);
+        prism(pts, th, 0.012, ([x, z, t]) => { const y = -t * 0.85 + th * 0.15; return [c * x - s * y, s * x + c * y, z]; }, ins);
+      }
+      parts.push({ v: ins, look: hss ? STEEL : i.toolMaterial === 'CERAMIC' ? ['#ece9e0', 0.5, 0.1] : INSERT, spin: 1, tool: 1 });
+    }
+    const hr = arbor ? 0.92 : Math.max(1.55, 1.25 + 0.3); const hz = L;
+    parts.push({ v: lathe([[arbor ? 0.8 : 1.02, hz], [hr - 0.12, hz], [hr, hz + 0.14], [hr, hz + 1.1], [hr - 0.06, hz + 1.16], [hr - 0.06, hz + 1.3], [hr + 0.1, hz + 1.4], [hr + 0.25, hz + 16]]), look: HOLDER, spin: 1, tool: 1 });
+    // Stock, in a frame where the feed runs toward +x; climb milling mirrors it so the cutter turns clockwise.
+    const sx = i.climb ? -1 : 1; const rt = Math.max(0.05, rho(ap)); const slot = ae > 1.95; const yE = rt - Math.min(ae, 2 * rt * 0.9999); const X = 3.1; const Y = Math.max(2.5, yE + 1.5); const base = arbor ? -0.6 : -0.9; const yF = slot ? -1.35 : -2.1;
+    const f0 = (q) => Math.asin(clamp(yE / q, -1, 1)); const wall = []; const nA = 44; const m = ([x, y, z]) => [sx * x, y, z];
+    const nz = type === 'BALL_END' || type === 'CORNER_RADIUS' || type === 'CHAMFER' ? 14 : 2;
+    const wp = (u, z) => { const q = Math.max(0.03, rho(z)); const a0 = f0(q); if (u <= 0.8) { const a = a0 + (u / 0.8) * (Math.PI / 2 - a0); return [q * Math.cos(a), q * Math.sin(a), z]; } return [-X * ((u - 0.8) / 0.2), q, z]; };
+    surf(nA, nz, (u, v) => m(wp(u, v * ap)), wall);
+    const top = []; const out = [[X, yE]]; for (let k = 0; k <= nA; k += 1) { const p = wp(k / nA, ap); out.push([p[0], p[1]]); } out.push([-X, Y], [X, Y]);
+    poly(out, (p) => m([p[0], p[1], ap]), [0, 0, 1], top);
+    const side = []; const xs = rt * Math.cos(f0(rt));
+    if (!slot) quad(m([xs, yE, 0]), m([X, yE, 0]), m([X, yE, ap]), m([xs, yE, ap]), side);
+    quad(m([X, yE, 0]), m([X, Y, 0]), m([X, Y, ap]), m([X, yE, ap]), side); quad(m([-X, rt, 0]), m([-X, Y, 0]), m([-X, Y, ap]), m([-X, rt, ap]), side); quad([-X, Y, base], [X, Y, base], [X, Y, ap], [-X, Y, ap], side);
+    if (slot) box(-X, X, yF, -1, 0, ap, side);
+    const look = stockLook(); const slab = []; const floor = [];
+    quad([-X, yF, base], [X, yF, base], [X, yF, 0], [-X, yF, 0], slab); quad([X, yF, base], [X, Y, base], [X, Y, 0], [X, yF, 0], slab); quad([-X, Y, base], [-X, yF, base], [-X, yF, 0], [-X, Y, 0], slab);
+    quad([-X, yF, 0], [X, yF, 0], [X, Y, 0], [-X, Y, 0], floor);
+    parts.push({ v: wall, look, kind: 3 }, { v: top, look, kind: 1 }, { v: side, look, kind: 0 }, { v: slab, look, kind: 0 }, { v: floor, look, kind: 2 });
+    const xd = 2.2;
+    return {
+      parts, marks: [sx, Math.max(0.1, Math.min(ae, 2)), 1], shadow: [1, 0, L], centre: [0, 0.25, Math.min(L * 0.46, 7)], size: Math.max(3.4, L * 0.56 + 0.95),
+      dims: {
+        ap: [m([X, slot ? 1 : yE, 0]), m([X, slot ? 1 : yE, ap])], ae: [m([xd, yE, ap]), m([xd, rt, ap])],
+        stickout: [[sx * -1.25, -0.6, 0], [sx * -1.25, -0.6, L]], diameter: [[-1, 0, Math.min(L * 0.72, L - 0.3)], [1, 0, Math.min(L * 0.72, L - 0.3)]],
+        flutes: [[sx * -0.5, -0.86, Math.min(L * 0.36, 1.6)]], cornerRadius: [[sx * -0.9, -0.3, cr * 0.4]], chamferAngle: [[sx * -0.6, -0.4, 0.5]],
+      },
+    };
+  },
+
+  /** Block cut in half through a hole whose radius is bore(angle, depth). */
+  sectioned(bore, depth, tipZ, bottom, X, steps) {
+    const face = []; const wall = []; const top = []; const side = []; const Y = 1.9;
+    surf(56, steps, (u, v) => { const a = u * Math.PI; const z = -v * depth; const q = bore(a, z); return [Math.cos(a) * q, Math.sin(a) * q, z]; }, wall);
+    if (tipZ != null) surf(56, 6, (u, v) => { const a = u * Math.PI; const q = bore(a, -depth) * (1 - v); return [Math.cos(a) * q, Math.sin(a) * q, -depth + (tipZ + depth) * v]; }, wall);
+    for (const s of [1, -1]) {
+      const pts = [[s * X, 0]]; for (let k = 0; k <= steps; k += 1) { const z = -(k / steps) * depth; pts.push([s * bore(s > 0 ? 0 : Math.PI, z), z]); }
+      if (tipZ != null) pts.push([0, tipZ], [0, bottom]); pts.push([s * X, bottom]);
+      poly(pts, (p) => [p[0], 0, p[1]], [0, -1, 0], face);
+    }
+    const ring = [[X, 0]]; for (let k = 0; k <= 40; k += 1) { const a = (k / 40) * Math.PI; const q = bore(a, 0); ring.push([Math.cos(a) * q, Math.sin(a) * q]); } ring.push([-X, 0], [-X, Y], [X, Y]);
+    poly(ring, (p) => [p[0], p[1], 0], [0, 0, 1], top);
+    quad([X, 0, bottom], [X, Y, bottom], [X, Y, 0], [X, 0, 0], side); quad([-X, Y, bottom], [-X, 0, bottom], [-X, 0, 0], [-X, Y, 0], side);
+    const look = stockLook(); return [{ v: face, look, kind: 4 }, { v: wall, look, kind: 3 }, { v: top, look, kind: 1 }, { v: side, look, kind: 0 }];
+  },
+  drill() {
+    const i = IN.drill; const R = i.diameter / 2; const type = i.drillType; const ang = { HSS_TWIST: 118, COBALT_SPLIT: 135, SPOT: 90 }[type] || 140; const flat = type === 'INDEXABLE'; const ream = type === 'REAMER';
+    const d = clamp(i.depth / R, 0.2, 30); const pt = flat ? 0.08 : ream ? 0.12 : 1 / Math.tan((ang * Math.PI) / 360); const L = d + 1.5; const X = 2.7; const pre = clamp((i.preHoleDiameter || 0) / 2 / R, 0, 0.98);
+    const env = [[0.001, -pt, 1], [ream ? 0.85 : 1, ream ? -0.12 : 0, 1], [1, 0.02, 1], [1, L - 0.6, 1], [1, L, 0], [1, L + 0.5, 0]].map(([a, z, m]) => [a, z - d, m]);
+    const n = ream ? clamp(i.flutes, 2, 12) : 2; const coat = flat ? ['#6d7378', 0.34] : COAT[i.coating];
+    const tool = surf(n * (ream ? 22 : 64), dense(env, 0.14).length - 1, ((E) => (u, v, a, j) => { const [rho, z, m] = E[j]; const th = u * TAU + (ream ? 0.05 : flat ? 0.18 : 0.62) * (z + d); const s = section((u * n) % 1, ream ? 0.76 : 0.3, ream ? 0.5 : 0.34); const q = rho * (1 + (s - 1) * m) * 0.985; return [Math.cos(th) * q, Math.sin(th) * q, z]; })(dense(env, 0.14)));
+    const parts = [{ v: tool, look: [coat[0], coat[1], 1], spin: 1, tool: 1 }, { v: lathe([[1.02, L - d], [1.5, L - d], [1.62, L - d + 0.14], [1.62, L - d + 1.3], [1.75, L - d + 1.4], [1.85, L - d + 16]]), look: HOLDER, spin: 1, tool: 1 }];
+    if (flat) { const ins = []; for (const s of [0, Math.PI]) prism([[s ? 0.02 : 0.42, 0], [s ? 0.6 : 1, 0], [s ? 0.6 : 1, 0.5], [s ? 0.02 : 0.42, 0.5]], 0.12, 0.015, ([x, z, t]) => [Math.cos(s) * x, (s ? -1 : 1) * -(t - 0.02), z - d - 0.08], ins); parts.push({ v: ins, look: INSERT, spin: 1, tool: 1 }); }
+    const bottom = -(d + pt + (pre ? 0 : 0.8)); parts.push(...BUILD.sectioned(() => 1, d, -d - pt, -(d + pt + 0.8), X, 2));
+    return { parts, marks: [1, 1, 0], shadow: [0, 0, 0], centre: [0, 0, 0.8 - d / 2], size: Math.max(2.6, d * 0.52 + 1.7), dims: { diameter: [[-1, -0.2, 0.8], [1, -0.2, 0.8]], depth: [[1.55, 0, 0], [1.55, 0, -d]], preHoleDiameter: [[-0.4, -0.5, -d]], z: bottom } };
+  },
+  tap(r) {
+    const i = IN.tap; const t = r.thread; const R = t.major / 2; const P = t.pitch / R; const d = clamp(i.threadDepth / R, P * 2, 14); const rd = clamp(r.drill / 2 / R, 0.4, 0.995); const root = 1 - 0.61 * P * 2 * 0.5 * 1.02;
+    const wave = (a, z) => { const q = z / P - a / TAU; const f = q - Math.floor(q); return clamp(1.18 * (1 - 2 * Math.abs(f - 0.5)) - 0.1, 0, 1); };
+    const bore = (a, z) => Math.max(rd, root + (1 - root) * wave(a, z)); const rows = clamp(Math.round((d / P) * 10), 30, 260);
+    const lift = -d * 0.42; const Lt = Math.min(d * 0.75 + 1, 6); const n = clamp(i.flutes, 1, 6); const form = i.tapType === 'FORM'; const spiral = i.tapType === 'SPIRAL_FLUTE' ? 0.75 : i.tapType === 'SPIRAL_POINT' ? -0.04 : 0; const coat = COAT[i.coating];
+    const lead = { TAPER: 8, PLUG: 4, SEMI_BOTTOMING: 2.5, BOTTOMING: 1.5 }[i.chamfer] || 3; const nz = clamp(Math.round((Lt / P) * 9), 40, 220);
+    const tool = surf(n * 34, nz + 14, (u, v, a, j) => {
+      const z = j <= nz ? (j / nz) * Lt : Lt + ((j - nz) / 14) * 2.2; const th = u * TAU + spiral * z; const s = section((u * n) % 1, form ? 0.93 : 0.5, 0.52); const k = j <= nz ? 1 : Math.max(0, 1 - (j - nz) / 7);
+      const cut = Math.min(1, 0.55 + 0.45 * (z / (lead * P))); let q = j <= nz ? Math.min(root + (1 - root) * wave(th, z + lift), root + (1 - root) * cut) : 0.86; if (z < 0.08) q *= 0.6 + z * 5; q *= 1 + (s - 1) * k * (form ? 0.6 : 1);
+      if (j === 0) q = 0.001; return [Math.cos(th) * q * 0.965, Math.sin(th) * q * 0.965, z + lift];
+    });
+    const hz = lift + Lt + 2.1;
+    const parts = [{ v: tool, look: [coat[0], coat[1], 1], spin: 1, tool: 1 }, { v: lathe([[0.88, hz], [1.35, hz], [1.45, hz + 0.12], [1.45, hz + 1.2], [1.6, hz + 1.3], [1.7, hz + 16]]), look: HOLDER, spin: 1, tool: 1 }];
+    const pt = i.blindHole ? 0.35 : null; const deep = d + (i.blindHole ? 0.7 : 0); const bore2 = (a, z) => (z < -d ? rd : bore(a, z));
+    parts.push(...BUILD.sectioned(bore2, deep, pt == null ? null : -deep - pt, i.blindHole ? -(deep + pt + 0.6) : -d, 2.5, rows));
+    return { parts, marks: [1, 1, 0], shadow: [0, 0, 0], centre: [0, 0, 0.7 - d / 2], size: Math.max(2.4, d * 0.5 + 1.7), dims: { threadDepth: [[1.5, 0, 0], [1.5, 0, -d]], drillDiameter: [[-rd, 0, -d * 0.82], [rd, 0, -d * 0.82]] } };
+  },
+  turn(r) {
+    const i = IN.turn; const R = i.diameter / 2; const ap = clamp(r.ap / R, 0.012, 0.9); const L = clamp(i.lengthOfCut / R, 0.6, 6); const parts = []; const xt = L * 0.42; const x0 = -0.5; const q = 1 - ap; const look = stockLook();
+    const about = (prof, seg = 90) => surf(seg, prof.length - 1, (u, v, a, j) => { const th = u * TAU; const [rr, x] = prof[j]; return [x, Math.cos(th) * rr, -Math.sin(th) * rr]; });
+    parts.push({ v: about([[1, x0 - 0.4], [1, xt - 0.02], [q, xt]]), look, spin: 2, kind: 0 }, { v: about([[q, xt], [q, L - 0.05], [q - 0.05, L]]), look, spin: 2, kind: 5 }, { v: about([[q - 0.05, L], [0.001, L]]), look, spin: 2, kind: 6 });
+    const cx = x0 - 0.35; parts.push({ v: about([[0.4, cx], [1.95, cx], [2.05, cx - 0.1], [2.05, cx - 1.1], [1.95, cx - 1.2], [0.001, cx - 1.2]]), look: ['#8b9196', 0.3, 1], spin: 2 });
+    const jaws = []; for (let k = 0; k < 3; k += 1) { const a = (k / 3) * TAU + 0.5; const c = Math.cos(a); const s = Math.sin(a); for (const [r0, r1, x] of [[1.0, 1.42, cx + 0.62], [1.42, 1.85, cx + 0.34]]) { const b = box(cx - 0.02, x, r0, r1, -0.27, 0.27); for (let v = 0; v < b.length; v += 6) { for (const o of [0, 3]) { const y = b[v + o + 1]; const z = b[v + o + 2]; b[v + o + 1] = c * y - s * z; b[v + o + 2] = s * y + c * z; } jaws.push(...b.slice(v, v + 6)); } } }
+    parts.push({ v: jaws, look: ['#5d6368', 0.32, 1], spin: 2 });
+    // 80° insert, tip on the finished diameter, on the operator's side.
+    const ea = ((i.enteringAngle || 95) * Math.PI) / 180; const s = 0.62; const dir = (a) => [Math.cos(a), Math.sin(a)]; const e1 = dir(-Math.PI + ea + Math.PI / 2 - Math.PI / 2 + 0); const a1 = Math.PI + ea; const u1 = [Math.cos(a1) * -1 * -1, Math.sin(a1)]; const a2 = a1 + (80 * Math.PI) / 180; const u2 = dir(a2); void e1;
+    const tip = [xt, -q]; const pts = [tip, [tip[0] + u1[0] * s, tip[1] + u1[1] * s], [tip[0] + (u1[0] + u2[0]) * s, tip[1] + (u1[1] + u2[1]) * s], [tip[0] + u2[0] * s, tip[1] + u2[1] * s]];
+    parts.push({ v: prism(pts, 0.17, 0.02, ([x, y, z]) => [x, y, z - 0.17]), look: i.grade.includes('CERAMIC') ? ['#ece9e0', 0.5, 0.1] : INSERT, tool: 1 });
+    parts.push({ v: box(xt + 0.1, xt + 0.98, -q - 2.1, -q - 0.3, -0.72, -0.18), look: HOLDER, tool: 1 }, { v: lathe([[0.001, 0.05], [0.1, 0.05], [0.13, 0.02], [0.13, 0], [0.13, -0.05]], 24).map((v, k) => (k % 6 === 0 ? v + (pts[0][0] + pts[2][0]) / 2 : k % 6 === 1 ? v + (pts[0][1] + pts[2][1]) / 2 : v)), look: STEEL, tool: 1 });
+    return { parts, marks: [1, 1, 0], shadow: [0, 0, 0], centre: [(L + cx - 0.6) / 2, -0.3, -0.15], size: Math.max(2.9, (L + 2.6) * 0.46), wide: (L + 3) * 0.62, yaw: 0.5, pitch: 0.36,
+      dims: { diameter: [[x0 + 0.42, 0, -1], [x0 + 0.42, 0, 1]], lengthOfCut: [[x0, 0, 1.22], [L, 0, 1.22]], ap: [[Math.min(L, xt + 1.25), -q, 0.02], [Math.min(L, xt + 1.25), -1, 0.02]], feed: [[xt, -q, 0]] } };
+  },
+};
+
+const VS = `#version 300 es
+in vec3 p; in vec3 n; uniform mat4 vp; uniform mat3 rot; out vec3 wp; out vec3 wn; out vec3 op;
+void main(){ op=p; wp=rot*p; wn=rot*n; gl_Position=vp*vec4(wp,1.); }`;
+const FS = `#version 300 es
+precision highp float; in vec3 wp; in vec3 wn; in vec3 op; out vec4 o;
+uniform vec3 eye, col, marks, shadow, sky, ground; uniform float rough, metal, kind, tool, day; 
+float slab(vec3 r, vec3 d, vec3 u, vec2 s, float b){ float k=dot(r,d); if(k<=0.) return 0.; vec3 v=cross(d,u); vec2 q=vec2(dot(r,v),dot(r,u))/k; vec2 e=smoothstep(s+b,s-b,abs(q)); return e.x*e.y; }
+vec3 env(vec3 r, float b){
+  vec3 c=mix(ground,sky,smoothstep(-.55-b,.65+b,r.z));
+  c+=vec3(1.,.985,.95)*2.6*slab(r,normalize(vec3(-.55,-.45,.75)),normalize(vec3(.5,.35,.6)),vec2(.42,.8),.06+b);
+  c+=vec3(.9,.96,1.)*1.7*slab(r,normalize(vec3(.95,-.3,.28)),normalize(vec3(-.2,.0,1.)),vec2(.16,1.1),.05+b);
+  c+=vec3(1.)*.75*slab(r,normalize(vec3(-.95,.2,.2)),normalize(vec3(.2,.0,1.)),vec2(.1,1.),.05+b);
+  c+=vec3(.97,1.,.98)*1.05*slab(r,normalize(vec3(.1,.75,.62)),normalize(vec3(0.,.6,.7)),vec2(1.3,.55),.28+b);
+  return c; }
+float hash(float x){ return fract(sin(x*127.1)*43758.5); }
+float line(float x){ float i=floor(x), f=fract(x); return mix(hash(i),hash(i+1.),f*f*(3.-2.*f))-.5; }
+void main(){
+  vec3 N=normalize(wn), E=normalize(eye-wp); if(dot(N,E)<0.) N=-N; float ro=rough, ao=1.; vec3 base=col;
+  if(kind>.5 && kind<1.5){ float a=1.-smoothstep(.2,1.,fwidth(wp.y*60.)); N=normalize(N+vec3(0,line(wp.y*60.)*.10*a+line(wp.y*17.)*.05,0)); ro+=.06; }
+  if(kind>1.5 && kind<2.5){ float y=1.-mod(1.-wp.y,marks.y); float s=sqrt(max(.02,1.-y*y)); float x=wp.x*marks.x; float ph=(x-s)*5.5; float a=1.-smoothstep(.25,1.2,fwidth(ph)); vec2 g=vec2(marks.x,y/s); N=normalize(N+vec3(g*sin(ph*6.283)*.13*a/(1.+length(g)*.3),0)); }
+  if(kind>2.5 && kind<3.5){ ro+=.03; }
+  if(kind>3.5 && kind<4.5){ float h=(wp.x+wp.z)*4.2; float w=fwidth(h); float l=1.-smoothstep(.05,.05+w*1.2,abs(fract(h)-.5)); base*=1.-.42*l*(1.-smoothstep(.3,.9,w)); ro+=.18; }
+  if(kind>4.5 && kind<5.5){ float ph=op.x*13.; float a=1.-smoothstep(.25,1.,fwidth(ph)); N=normalize(N+vec3(sin(ph*6.283)*.16*a,0,0)); }
+  if(kind>5.5){ float ph=length(op.yz)*20.; float a=1.-smoothstep(.25,1.,fwidth(ph)); vec2 d=normalize(wp.yz+1e-5); N=normalize(N+vec3(0,d*sin(ph*6.283)*.08*a)); }
+  vec3 L=normalize(vec3(-.55,-.45,.75)); float sh=1.;
+  if(shadow.x>.5 && tool<.5){ vec2 l=normalize(L.xy), c=-wp.xy; float t=dot(c,l); float d=abs(c.x*l.y-c.y*l.x); float z=wp.z+t*L.z/length(L.xy); if(t>0.) sh=1.-(1.-smoothstep(.7,1.3+t*.05,d))*smoothstep(shadow.y-.3,shadow.y+.3,z)*(1.-smoothstep(4.,9.,t)); ao*=mix(.42,1.,smoothstep(0.,.75,length(wp.xy)-1.+max(0.,wp.z)*.2)); }
+  if(tool>.5 && shadow.x>.5) ao*=mix(.6,1.,smoothstep(0.,1.4,wp.z));
+  vec3 r=normalize(reflect(-E,N)+(tool>.5?vec3(0):wp*vec3(.07,.07,.02))); float f=pow(1.-max(dot(N,E),0.),5.); vec3 F=mix(vec3(.05),base,metal); F+=(1.-F)*f*(1.-ro)*.7;
+  vec3 spec=env(r,ro*.9)*F; spec=mix(spec, spec*.55+base*env(N,.9)*.35*metal, ro); 
+  vec3 diff=base*(env(N,.95)*.55+max(dot(N,L),0.)*.8*sh)*(1.-metal*.86);
+  vec3 c=(spec*mix(.5,1.,sh)+diff)*ao; c=c*mix(1.32,1.12,tool); c=c/(1.+max(max(c.r,c.g),c.b)*.28); o=vec4(pow(c,vec3(1./2.2)),1.); }`;
+
+const Scene = (() => {
+  const canvas = document.createElement('canvas'); canvas.className = 'gl'; canvas.setAttribute('role', 'img');
+  let gl; let U = {}; let prog; let parts = []; let model = null; let buffers = [];
+  const cam = { yaw: -0.5, pitch: 0.42, c: null, d: 0 }; const goal = { c: [0, 0, 0], d: 10 }; let raf = 0; let last = 0; let drag = null;
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function init() {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true }); if (!gl) return false;
+    const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.bindAttribLocation(prog, 0, 'p'); gl.bindAttribLocation(prog, 1, 'n'); gl.linkProgram(prog); gl.useProgram(prog);
+    for (const k of ['vp', 'rot', 'eye', 'col', 'marks', 'shadow', 'sky', 'ground', 'rough', 'metal', 'kind', 'tool', 'day']) U[k] = gl.getUniformLocation(prog, k);
+    gl.enable(gl.DEPTH_TEST); return true;
+  }
+  let ok = null; let tabSeen = '';
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ok = null; });
+  canvas.addEventListener('webglcontextrestored', () => { buffers = []; ok = init(); if (model) set(model); });
+  canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', (e) => { if (!drag) return; cam.yaw = clamp(cam.yaw - (e.clientX - drag[0]) * 0.006, -1.35, 1.1); cam.pitch = clamp(cam.pitch + (e.clientY - drag[1]) * 0.005, 0.08, 1.2); drag = [e.clientX, e.clientY]; kick(); });
+  for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => { drag = null; });
+  function set(m) {
+    if (tabSeen !== S.tab) { tabSeen = S.tab; cam.yaw = m.yaw ?? -0.5; cam.pitch = m.pitch ?? 0.42; cam.c = null; }
+    model = m; if (ok == null) ok = init(); if (!ok) { document.body.classList.add('no-gl'); return; }
+    for (const b of buffers) { gl.deleteBuffer(b.b); gl.deleteVertexArray(b.a); }
+    buffers = m.parts.map((q) => { const a = gl.createVertexArray(); gl.bindVertexArray(a); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q.v), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12); return { a, b, n: q.v.length / 6 }; });
+    parts = m.parts; kick();
+  }
+  let view = null;
+  function layout() {
+    const w = canvas.clientWidth || 1; const h = canvas.clientHeight || 1; const css = getComputedStyle(canvas.parentElement); const px = (n) => parseFloat(css.getPropertyValue(n)) || 0;
+    const t = px('--in-t'); const b = px('--in-b'); const sd = px('--in-s'); const rw = Math.max(60, w - 2 * sd); const rh = Math.max(60, h - t - b);
+    const fov = 0.42; const f = 1 / Math.tan(fov / 2); // focal length in half-heights of the free area
+    goal.c = model.centre; goal.d = Math.max(model.size, (model.wide || model.size * 0.92) * (rh / rw)) * f * 1.06; return { w, h, t, b, rh, f };
+  }
+  function matrices() {
+    const { w, h, t, b, rh, f } = layout();
+    const { yaw, pitch, d, c } = cam;
+    const dir = [Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)]; const eye = [c[0] + dir[0] * d, c[1] + dir[1] * d, c[2] + dir[2] * d];
+    const z = dir; const x = V.norm(V.cross([0, 0, 1], z)); const y = V.cross(z, x); const fx = (f * rh) / w; const fy = (f * rh) / h; const ox = 0; const oy = (b - t) / h; const zn = 0.5; const zf = d + 60;
+    const row = (v) => [v[0], v[1], v[2], -V.dot(v, eye)]; const X = row(x); const Y = row(y); const Z = row(z); const a = -(zf + zn) / (zf - zn); const e = (-2 * zf * zn) / (zf - zn); const m = [];
+    for (let i = 0; i < 4; i += 1) { const wv = -Z[i]; m.push(fx * X[i] + ox * wv, fy * Y[i] + oy * wv, a * Z[i] + (i === 3 ? e : 0), wv); }
+    return { m, eye, w, h };
+  }
+  function project(p) { const m = view.m; const q = [0, 1, 2, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]); return [((q[0] / q[3]) * 0.5 + 0.5) * view.w, (0.5 - (q[1] / q[3]) * 0.5) * view.h]; }
+  function frame(now) {
+    raf = 0; const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now; if (!canvas.isConnected || !model || !ok) return;
+    layout(); if (!cam.c) { cam.c = goal.c.slice(); cam.d = goal.d; }
+    const k = still() ? 1 : 1 - Math.exp(-dt * 7); let busy = false;
+    for (let i = 0; i < 3; i += 1) { const e = goal.c[i] - cam.c[i]; cam.c[i] += e * k; if (Math.abs(e) > 0.003) busy = true; }
+    const e = goal.d - cam.d; cam.d += e * k; if (Math.abs(e) > 0.01) busy = true;
+    view = matrices(); const dpr = Math.min(2, window.devicePixelRatio || 1); const W = Math.round(view.w * dpr); const H = Math.round(view.h * dpr); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(prog);
+    const cs = getComputedStyle(document.documentElement); const c3 = (n) => hex(cs.getPropertyValue(n).trim()); gl.uniform3fv(U.sky, c3('--env-sky')); gl.uniform3fv(U.ground, c3('--env-ground'));
+    gl.uniformMatrix4fv(U.vp, false, view.m); gl.uniform3fv(U.eye, view.eye); gl.uniform3fv(U.marks, model.marks); gl.uniform3fv(U.shadow, model.shadow);
+    parts.forEach((q, i) => {
+      gl.uniformMatrix3fv(U.rot, false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      gl.uniform3fv(U.col, hex(q.look[0])); gl.uniform1f(U.rough, q.look[1]); gl.uniform1f(U.metal, q.look[2]); gl.uniform1f(U.kind, q.kind || 0); gl.uniform1f(U.tool, q.tool || 0); gl.bindVertexArray(buffers[i].a); gl.drawArrays(gl.TRIANGLES, 0, buffers[i].n);
+    });
+    drawDims(); if (busy) kick();
+  }
+  /** One still picture of a tool, taken with the same renderer. */
+  function snap(m, w, h) {
+    if (ok == null) ok = init(); if (!ok) return '';
+    const tools = m.parts.filter((q) => q.tool); const f = 1 / Math.tan(0.21); let lo = 1e9; let rad = 0; for (const q of tools) if (q.look !== HOLDER) for (let i = 0; i < q.v.length; i += 6) { lo = Math.min(lo, q.v[i + 2]); rad = Math.max(rad, Math.abs(q.v[i])); }
+    const half = 1.65 * rad; const c = [0, 0, lo + half * 0.72]; const d = half * f; const dir = [Math.sin(-0.5) * Math.cos(0.3), -Math.cos(-0.5) * Math.cos(0.3), Math.sin(0.3)]; const eye = c.map((v, i) => v + dir[i] * d);
+    canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(prog);
+    const x = V.norm(V.cross([0, 0, 1], dir)); const y = V.cross(dir, x); const row = (v) => [v[0], v[1], v[2], -V.dot(v, eye)]; const X = row(x); const Y = row(y); const Z = row(dir); const zn = 0.5; const zf = d + 60; const a = -(zf + zn) / (zf - zn); const e = (-2 * zf * zn) / (zf - zn); const vp = [];
+    for (let i = 0; i < 4; i += 1) vp.push((f * h / w) * X[i], f * Y[i], a * Z[i] + (i === 3 ? e : 0), -Z[i]);
+    gl.uniformMatrix4fv(U.vp, false, vp); gl.uniformMatrix3fv(U.rot, false, [1, 0, 0, 0, 1, 0, 0, 0, 1]); gl.uniform3fv(U.eye, eye); gl.uniform3fv(U.marks, m.marks); gl.uniform3fv(U.shadow, [0, 0, 0]); gl.uniform3fv(U.sky, hex('#b4babf')); gl.uniform3fv(U.ground, hex('#53585c'));
+    for (const q of tools) {
+      const va = gl.createVertexArray(); gl.bindVertexArray(va); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q.v), gl.STREAM_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.uniform3fv(U.col, hex(q.look[0])); gl.uniform1f(U.rough, q.look[1]); gl.uniform1f(U.metal, q.look[2]); gl.uniform1f(U.kind, 0); gl.uniform1f(U.tool, 1); gl.drawArrays(gl.TRIANGLES, 0, q.v.length / 6); gl.deleteBuffer(b); gl.deleteVertexArray(va);
+    }
+    const url = canvas.toDataURL(); kick(); return url;
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+  /** Dimension lines from the real geometry to the input that sets them; inputs sit in a column on each side. */
+  function drawDims() {
+    const svg = document.getElementById('dimlines'); if (!svg) return; const st = canvas.parentElement; const css = getComputedStyle(st); const t0 = parseFloat(css.getPropertyValue('--in-t')) || 0; const b0 = parseFloat(css.getPropertyValue('--in-b')) || 0; const cols = { l: [], r: [] };
+    for (const el of st.querySelectorAll('[data-dim]')) { const d = model.dims[el.dataset.dim]; if (!d) { el.style.visibility = 'hidden'; continue; } el.style.visibility = ''; const P = d.map(project); const mid = P.length > 1 ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0]; cols[el.dataset.side].push({ el, P, mid }); }
+    let s = ''; const f = (v) => v.toFixed(1);
+    for (const [side, list] of Object.entries(cols)) {
+      list.sort((a, b) => a.mid[1] - b.mid[1]); const gap = 10; const hs = list.map((q) => q.el.offsetHeight); const lo = t0 + 4; const hi = view.h - b0 - 6; let y = lo;
+      list.forEach((q, i) => { q.y = Math.max(y, q.mid[1] - hs[i] / 2); y = q.y + hs[i] + gap; }); let lim = hi; for (let i = list.length - 1; i >= 0; i -= 1) { list[i].y = Math.max(lo, Math.min(list[i].y, lim - hs[i])); lim = list[i].y - gap; }
+      list.forEach((q, i) => {
+        q.el.style.transform = `translateY(${f(q.y)}px)`; const w = q.el.offsetWidth; const x = side === 'l' ? q.el.offsetLeft + w : q.el.offsetLeft; const ly = q.y + hs[i] - 1; const [a, b] = q.P; const on = q.el.classList.contains('on') ? ' on' : '';
+        s += `<path class="lead${on}" d="M${f(q.el.offsetLeft)} ${f(ly)}h${f(w)}M${f(x)} ${f(ly)}L${f(q.mid[0])} ${f(q.mid[1])}"/>`;
+        if (b) { const dx = b[0] - a[0]; const dy = b[1] - a[1]; const l = Math.hypot(dx, dy) || 1; const ux = (-dy / l) * 5; const uy = (dx / l) * 5; s += `<path class="dimline${on}" d="M${f(a[0])} ${f(a[1])}L${f(b[0])} ${f(b[1])}M${f(a[0] - ux)} ${f(a[1] - uy)}l${f(2 * ux)} ${f(2 * uy)}M${f(b[0] - ux)} ${f(b[1] - uy)}l${f(2 * ux)} ${f(2 * uy)}"/>`; } else s += `<circle class="dot${on}" cx="${f(a[0])}" cy="${f(a[1])}" r="3"/>`;
+      });
+    }
+    svg.innerHTML = s;
+  }
+  new ResizeObserver(() => kick()).observe(canvas);
+  return { canvas, set, kick, snap };
+})();
+// ------------------------------------------------------------------------------ calculator page: control panel, readouts, 3D view
+/** Dimensions named on the drawing: [side, key, short name]. The values are edited in the panel; the tag jumps there. */
+const DIMS = {
+  mill() { const i = IN.mill; const T = MILL_TYPE[i.toolType]; const cut = i.climb ? 'l' : 'r'; const body = i.climb ? 'r' : 'l';
+    return [[body, 'diameter', 'Diameter'], T.arborMounted || (lastResult && lastResult.arborMounted) ? null : [body, 'stickout', 'Stick-out'], [cut, 'ae', 'Width of cut'], [cut, 'ap', 'Depth of cut']]; },
+  drill: () => [['l', 'diameter', 'Diameter'], ['r', 'depth', 'Hole depth']],
+  tap: () => [['l', 'drillDiameter', 'Drill Ø'], ['r', 'threadDepth', 'Thread depth']],
+  turn: () => [['l', 'diameter', 'Diameter'], ['r', 'lengthOfCut', 'Length of cut'], ['r', 'ap', 'Depth of cut']],
+};
+const tagHtml = () => DIMS[S.tab]().filter(Boolean).map(([side, key, name]) => `<button class="dim" data-dim="${key}" data-side="${side}" data-focus="${S.tab}.${key}"><span>${esc(name)}</span><b></b></button>`).join('');
+function updateTags() {
+  document.querySelectorAll('.dim').forEach((d) => {
+    const inp = document.querySelector(`.panel [data-num="${d.dataset.focus}"]`); if (!inp) return;
+    const unit = inp.parentElement.querySelector('em'); d.querySelector('b').textContent = `${inp.value || inp.placeholder.replace('auto', '').trim()} ${unit ? unit.textContent : ''}`.trim();
+  });
+}
+function insets() {
+  const st = document.querySelector('.stage'); if (!st) return; const phone = innerWidth <= 1000;
+  st.style.setProperty('--in-t', '14px'); st.style.setProperty('--in-b', (phone ? 14 : 44) + 'px'); st.style.setProperty('--in-s', (phone ? (S.tab === 'turn' ? 56 : 78) : S.tab === 'turn' ? 72 : 104) + 'px');
+}
+const panelInput = (id) => document.querySelector(`.panel [data-num="${id}"]`);
+document.addEventListener('click', (e) => {
+  const d = e.target.closest('.dim'); if (!d) return; const inp = panelInput(d.dataset.focus); if (!inp) return;
+  const fold = inp.closest('details'); if (fold) fold.open = true; inp.focus(); inp.select(); inp.scrollIntoView({ block: 'nearest' });
+});
+// The dimension being edited is picked out on the drawing, and the other way round.
+const litUp = (id, on) => { const d = document.querySelector(`.dim[data-focus="${id}"]`); if (d) { d.classList.toggle('on', on); Scene.kick(); } };
+document.addEventListener('focusin', (e) => { if (e.target.dataset && e.target.dataset.num) litUp(e.target.dataset.num, true); });
+document.addEventListener('focusout', (e) => { if (e.target.dataset && e.target.dataset.num) litUp(e.target.dataset.num, false); });
+
+// ---- tool picker
+const TOOLKEY = { mill: ['toolType', () => OPT.millToolTypes], drill: ['drillType', () => OPT.drillTypes], tap: ['tapType', () => OPT.tapTypes], turn: ['grade', () => OPT.insertGrades] };
+const toolOptions = (calc) => TOOLKEY[calc][1]();
+const toolNow = (calc) => toolOptions(calc).find((o) => o.id === IN[calc][TOOLKEY[calc][0]]);
+const changeRow = (action, label, name, detail, lead = '') => `<button class="chooser" data-action="${action}">${lead}<span class="meta"><span class="k">${label}</span><span class="name">${esc(name)}</span>${detail ? `<span class="ex">${esc(detail)}</span>` : ''}</span><span class="chg">Change</span></button>`;
+function setTool(calc, id) {
+  const key = TOOLKEY[calc][0]; const previous = IN[calc][key]; if (id === previous) return;
+  IN[calc][key] = id;
+  if (calc === 'mill') applyMillType(id, previous);
+  if (calc === 'tap') { IN.tap.drillDiameter = null; IN.tap.targetPercent = null; IN.tap.millDia = null; }
+}
+/** Pictures for the picker, drawn from the same models as the main view. */
+function toolPictures(calc) {
+  const keep = JSON.stringify(IN[calc]); const out = {};
+  for (const o of toolOptions(calc)) {
+    try { setTool(calc, o.id); const m = BUILD[calc](CALCS[calc].compute()); out[o.id] = Scene.snap(m, 264, 200); } catch (e) { console.error(e); }
+    Object.assign(IN[calc], JSON.parse(keep));
+  }
+  return out;
+}
+function openToolPicker() {
+  const calc = S.tab; const cur = IN[calc][TOOLKEY[calc][0]]; const pics = calc === 'turn' ? {} : toolPictures(calc); const groups = [];
+  for (const o of toolOptions(calc)) { let g = groups.find((x) => x.name === (o.group || '')); if (!g) groups.push(g = { name: o.group || '', items: [] }); g.items.push(o); }
+  const tile = (o) => `<button class="tooltile ${o.id === cur ? 'on' : ''}" data-tool="${esc(o.id)}" aria-pressed="${o.id === cur}">${pics[o.id] ? `<img src="${pics[o.id]}" alt="" width="132" height="100">` : ''}<span>${esc(o.label)}</span></button>`;
+  openModal(calc === 'turn' ? 'Select insert grade' : 'Select tool', groups.map((g) => `${g.name ? `<h3 class="toolgroup">${esc(g.name)}</h3>` : ''}<div class="toolgrid${calc === 'turn' ? ' plain' : ''}">${g.items.map(tile).join('')}</div>`).join(''), (m) => {
+    m.classList.add('toolmodal'); (m.querySelector('.tooltile.on') || m.querySelector('.tooltile')).focus();
+    m.addEventListener('click', (e) => { const t = e.target.closest('[data-tool]'); if (t) { setTool(calc, t.dataset.tool); closeModal(); render(); document.querySelector('[data-action="tool"]').focus(); } });
+  });
+}
+/** The calculator's own form, with the tool and material as two large buttons on top. */
+function panelHtml(c) {
+  const t = document.createElement('template'); t.innerHTML = c.inputs(); const f = t.content; const key = TOOLKEY[S.tab][0]; const now = toolNow(S.tab); const m = MAT[S.material];
+  f.querySelectorAll(`.matsel, .typedesc`).forEach((x) => x.remove()); const s = f.querySelector(`[data-sel="${S.tab}.${key}"]`); if (s) s.closest('.field').remove();
+  const box = document.createElement('div'); box.append(f);
+  return changeRow('tool', S.tab === 'turn' ? 'Insert grade' : 'Tool', now ? now.label : '') + changeRow('material', 'Material', m.name, `${m.examples} · ${m.hardness}`) + box.innerHTML;
+}
+
+const FULL = { Spindle: 'Spindle speed', Feed: 'Feed rate', Speed: 'Cutting speed' };
+const answer = (items) => items.map((it, n) => `<div class="ro ${n < 2 ? 'big' : ''} ${it.status || ''}"><div class="k"><span>${esc(FULL[it.k] || it.k)}</span></div><div class="v"><b>${esc(it.v)}</b><span class="u">${esc(it.u || '')}${/holes/.test(it.c || '') ? `<span class="also">, ${esc(it.c)}</span>` : ''}</span></div></div>`).join('');
+let base = null; let baseKey = ''; let settle = null;
+function markChanges(items) {
+  const key = S.tab + S.units + IN[S.tab][TOOLKEY[S.tab][0]]; const now = items.map((x) => parseFloat(x.v)); clearTimeout(settle);
+  if (!base || baseKey !== key) { base = now; baseKey = key; return; }
+  document.querySelectorAll('#kpis .ro').forEach((el, n) => { const d = base[n] ? (now[n] / base[n] - 1) * 100 : 0; if (Math.abs(d) >= 0.5 && Math.abs(d) < 900) el.querySelector('.k').insertAdjacentHTML('beforeend', `<span class="delta">${d > 0 ? '+' : '−'}${fmtN(Math.abs(d), 0)}%</span>`); });
+  settle = setTimeout(() => { base = now; document.querySelectorAll('#kpis .delta').forEach((e) => e.remove()); }, 2600);
 }
 
 function recompute() {
@@ -754,11 +1206,14 @@ function recompute() {
     return;
   }
   lastResult = r;
-  document.getElementById('kpis').innerHTML = kpiHtml(c.kpis(r));
+  const items = c.kpis(r).filter(Boolean);
+  document.getElementById('kpis').innerHTML = answer(items); markChanges(items);
   // Cautions and dangers sit right under the key numbers so they are never below the fold; notes go last.
   document.getElementById('alerts').innerHTML = r.advice.filter((a) => a.level !== 'INFO').map((a) => `<div class="adv ${a.level}">${esc(a.text)}</div>`).join('');
   document.getElementById('results').innerHTML = c.results(r);
   if (c.after) c.after(r);
+  insets();
+  try { Scene.set(BUILD[S.tab](r)); } catch (e) { console.error(e); }
   // Overrides sit under "More options"; say so on the closed line while one is in effect.
   const inp = IN[S.tab];
   const active = [inp.cuttingSpeed == null && inp.speedPercent !== 100 ? `speed ${inp.speedPercent}%` : '', (inp.feedPercent ?? 100) !== 100 ? `feed ${inp.feedPercent}%` : ''].filter(Boolean);
@@ -780,6 +1235,8 @@ function recompute() {
     if (IN[calc][key] == null && document.activeElement !== el) el.value = '';
   }
   persist();
+  updateTags();
+  Scene.kick();
 }
 
 // ------------------------------------------------------------------------------ reference pages
@@ -1181,6 +1638,7 @@ document.addEventListener('click', (e) => {
   if (el.id === 'settingsBtn') { openSettings(); return; }
   if (el.dataset.tab) { S.tab = el.dataset.tab; render(); window.scrollTo(0, 0); return; }
   if (el.dataset.units) { setUnits(el.dataset.units); render(); return; }
+  if (el.dataset.action === 'tool') { openToolPicker(); return; }
   if (el.dataset.action === 'material') { openMaterialPicker(); return; }
   if (el.dataset.ref) {
     S.ref = el.dataset.ref;
@@ -1321,6 +1779,7 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => { if (S.tab !== 'ref') recompute(); }, 150);
 });
 
+document.fonts.ready.then(() => { insets(); Scene.kick(); });
 applyTheme();
 setupAds();
 render();
