@@ -1,6 +1,5 @@
 package com.shopref.core.material
 
-import com.shopref.core.i18n.Lang
 
 /**
  * Built-in workpiece material library.
@@ -362,15 +361,15 @@ object MaterialLibrary {
 
     fun byGroup(group: IsoGroup): List<Material> = all.filter { it.group == group }
 
-    /** Case-insensitive search over name, examples and family (English and [lang] names). */
-    fun search(query: String, group: IsoGroup? = null, lang: Lang = Lang.EN): List<Material> {
+    /** Case-insensitive search over name, examples and family. */
+    fun search(query: String, group: IsoGroup? = null): List<Material> {
         val q = query.trim().lowercase()
         return all.filter { m ->
             (group == null || m.group == group) &&
                 (
                     q.isEmpty() || m.name.lowercase().contains(q) || m.examples.lowercase().contains(q) ||
-                        m.family.label.lowercase().contains(q) || lang.tx(m.name).lowercase().contains(q) ||
-                        lang.tx(m.family.label).lowercase().contains(q)
+                        m.family.label.lowercase().contains(q) || m.name.lowercase().contains(q) ||
+                        m.family.label.lowercase().contains(q)
                     )
         }
     }

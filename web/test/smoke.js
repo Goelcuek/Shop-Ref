@@ -22,7 +22,7 @@ const check = (cond, msg) => {
   };
   const p = await open(1440, 900);
   const tile = (i) => p.$eval(`#kpis .kpi:nth-child(${i}) .v`, (e) => e.firstChild.textContent);
-  const lifeMin = () => p.$eval('#results .life .big', (e) => +e.firstChild.textContent);
+  const lifeMin = () => p.$eval('#kpis .kpi:nth-child(6) .v', (e) => +e.firstChild.textContent);
   const blur = () => p.click('footer.site');
 
   // Every calculator and reference page renders, in both unit systems.
@@ -30,7 +30,8 @@ const check = (cond, msg) => {
     await p.click(`[data-units="${units}"]`);
     for (const tab of ['drill', 'tap', 'turn', 'mill']) {
       await p.click(`[data-tab="${tab}"]`);
-      check(await p.$$eval('#results .card', (c) => c.length) >= 2, `${tab} results render (${units})`);
+      check(await p.$$eval('#results .fold', (c) => c.length) >= 4, `${tab} results render (${units})`);
+      check(await p.$$eval('#results .fold, .more, .extra', (c) => c.every((e) => !e.open)), `${tab} opens with details closed (${units})`);
     }
     await p.click('[data-tab="ref"]');
     for (const ref of await p.$$eval('[data-ref]', (els) => els.map((e) => e.dataset.ref))) {
@@ -46,6 +47,8 @@ const check = (cond, msg) => {
   await p.keyboard.type('6');
   const rpm1 = +(await tile(1));
   check(rpm1 > rpm0 * 1.5, `rpm rises when diameter 12 → 6 mm (${rpm0} → ${rpm1})`);
+  const openRow = (key) => p.click(`[data-fold="${key}"] > summary`);
+  await openRow('forces');
   await p.$eval('.right', (e) => { e.scrollTop = 900; });
   const top = await p.$eval('#kpis', (e) => e.getBoundingClientRect().top);
   check(top >= 50 && top <= 60, `key numbers stay pinned while results scroll (top ${top})`);
@@ -57,7 +60,10 @@ const check = (cond, msg) => {
   check(await lifeMin() === 45, 'tool life at the recommendation is the 45 min carbide basis');
   await p.$eval('[data-range="mill.speedPercent"]', (e) => { e.value = 120; e.dispatchEvent(new Event('input', { bubbles: true })); });
   check(await lifeMin() === 22, `speed +20% → ≈22 min (got ${await lifeMin()})`);
+  check(await p.$eval('.more > summary', (e) => e.dataset.active) === 'speed 120%', 'closed "More options" line names the active override');
+  await openRow('more-mill');
   await p.click('[data-reset="mill.speedPercent"]');
+  check(await p.$eval('[data-fold="forces"]', (e) => e.open), 'opened rows stay open while inputs change');
 
   // Force chart: hover readout lists every series; a table view exists.
   await p.hover('#results .chart svg', { position: { x: 300, y: 80 } });
@@ -114,7 +120,7 @@ const check = (cond, msg) => {
   check(types.length >= 12, `${types.length} milling cutter types`);
   for (const id of types) {
     await p.selectOption('[data-sel="mill.toolType"]', id);
-    const ok = await p.$$eval('#kpis .kpi .v', (v) => v.length === 8 && v.every((x) => /\d/.test(x.textContent)));
+    const ok = await p.$$eval('#kpis .kpi .v', (v) => v.length === 6 && v.every((x) => /\d/.test(x.textContent)));
     check(ok, `${id} calculates`);
   }
   await p.selectOption('[data-sel="mill.toolType"]', 'FACE_MILL_45');
@@ -143,13 +149,14 @@ const check = (cond, msg) => {
   await p.click('.matrow');
   check((await p.textContent('.matsel .name')).includes('Nickel alloy'), 'material picker selects Inconel 718');
 
-  // Turkish persists across reload and reaches the engine's advice.
-  await p.click('[data-lang="tr"]');
+  // Settings, inputs and opened rows survive a reload; warnings are always visible.
+  await p.click('[data-units="IMPERIAL"]');
   await p.reload();
-  check((await p.textContent('[data-tab="mill"]')) === 'Frezeleme', 'Turkish persists across reload');
+  check((await p.textContent('#kpis')).includes('IPM'), 'units persist across reload');
+  check(await p.$eval('[data-fold="forces"]', (e) => e.open), 'opened rows persist across reload');
+  await p.click('[data-units="METRIC"]');
   await p.fill('[data-num="mill.stickout"]', '80');
-  const advice = await p.$$eval('.adv', (els) => els.map((e) => e.textContent));
-  check(advice.some((a) => /Sarkma/.test(a)), 'advice is translated');
+  check((await p.$$eval('#alerts .adv', (els) => els.map((e) => e.textContent))).some((a) => /Stick-out/.test(a)), 'warnings show without opening anything');
 
   // Phone width: no horizontal page scroll.
   const m = await open(390, 844);

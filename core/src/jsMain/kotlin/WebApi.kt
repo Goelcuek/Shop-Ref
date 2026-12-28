@@ -21,8 +21,6 @@ import com.shopref.core.calc.TurnOperation
 import com.shopref.core.calc.ToolLife
 import com.shopref.core.calc.TurningCalculator
 import com.shopref.core.calc.TurningInput
-import com.shopref.core.i18n.Dictionary
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.IsoGroup
 import com.shopref.core.material.Material
 import com.shopref.core.material.MaterialLibrary
@@ -83,7 +81,6 @@ private fun str(o: dynamic, key: String): String? {
 private inline fun <reified T : Enum<T>> enumOf(o: dynamic, key: String, default: T): T =
     str(o, key)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default
 
-private fun lang(o: dynamic) = Lang.fromCode(str(o, "lang"))
 private fun units(o: dynamic) = enumOf(o, "units", UnitSystem.METRIC)
 private fun material(o: dynamic): Material = str(o, "material")?.let { MaterialLibrary.byId(it) } ?: MaterialLibrary.default
 
@@ -124,13 +121,6 @@ private fun drillJs(d: DrillSize): dynamic = obj { it.label = d.label; it.mm = d
 private fun tolJs(t: Tolerance): dynamic = obj { it.upper = t.upper; it.lower = t.lower }
 
 // ----------------------------------------------------------------------------------- catalogue
-
-@JsExport
-fun dictionary(): dynamic {
-    val o = obj()
-    for ((k, v) in Dictionary.tr) o[k] = v
-    return o
-}
 
 @JsExport
 fun quantities(): dynamic {
@@ -229,7 +219,6 @@ private fun millingInput(o: dynamic): MillingInput = MillingInput(
     machine = machine(o, Machine.PRESETS.first()),
     chipLoadLevel = enumOf(o, "chipLoadLevel", ChipLoadLevel.STANDARD),
     units = units(o),
-    lang = lang(o),
 )
 
 @JsExport
@@ -272,7 +261,7 @@ fun drilling(o: dynamic): dynamic {
         material = material(o), drillType = type, coating = enumOf(o, "coating", Coating.TIALN), diameter = d,
         depth = num(o, "depth", 30.0), preHoleDiameter = num(o, "preHoleDiameter", 0.0), flutes = int(o, "flutes", 6),
         condition = enumOf(o, "condition", ToolCondition.NORMAL), speedPercent = num(o, "speedPercent", 100.0), cuttingSpeed = numOrNull(o, "cuttingSpeed"),
-        feedPercent = num(o, "feedPercent", 100.0), machine = machine(o, Machine.PRESETS.first()), units = units(o), lang = lang(o),
+        feedPercent = num(o, "feedPercent", 100.0), machine = machine(o, Machine.PRESETS.first()), units = units(o),
     )
     val r = DrillingCalculator.calculate(input)
     return obj {
@@ -322,7 +311,7 @@ fun tapping(o: dynamic): dynamic {
         coating = enumOf(o, "coating", Coating.TICN), flutes = int(o, "flutes", 3), blindHole = bool(o, "blindHole", true),
         threadDepth = num(o, "threadDepth", 15.0), targetPercent = numOrNull(o, "targetPercent"),
         drillDiameter = numOrNull(o, "drillDiameter"), condition = enumOf(o, "condition", ToolCondition.NORMAL),
-        speedPercent = num(o, "speedPercent", 100.0), machine = machine(o, Machine.PRESETS.first()), units = units(o), lang = lang(o),
+        speedPercent = num(o, "speedPercent", 100.0), machine = machine(o, Machine.PRESETS.first()), units = units(o),
     )
     val r = TappingCalculator.calculate(input)
     return obj {
@@ -352,7 +341,7 @@ fun turning(o: dynamic): dynamic {
         diameter = num(o, "diameter", 50.0), ap = numOrNull(o, "ap"), feed = numOrNull(o, "feed"), noseRadius = num(o, "noseRadius", 0.8),
         enteringAngle = num(o, "enteringAngle", 95.0), rakeDeg = num(o, "rakeDeg", 6.0), lengthOfCut = num(o, "lengthOfCut", 100.0),
         condition = enumOf(o, "condition", ToolCondition.NORMAL), speedPercent = num(o, "speedPercent", 100.0), cuttingSpeed = numOrNull(o, "cuttingSpeed"),
-        machine = machine(o, Machine.PRESETS.last()), units = units(o), lang = lang(o),
+        machine = machine(o, Machine.PRESETS.last()), units = units(o),
     )
     val r = TurningCalculator.calculate(input)
     return obj {

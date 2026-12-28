@@ -1,6 +1,5 @@
 package com.shopref.core.calc
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.IsoGroup
 import com.shopref.core.material.Material
 import com.shopref.core.reference.DrillSize
@@ -51,7 +50,6 @@ data class TappingInput(
     val speedPercent: Double = 100.0,
     val machine: Machine = Machine(),
     val units: UnitSystem = UnitSystem.METRIC,
-    val lang: Lang = Lang.EN,
 )
 
 data class TappingResult(
@@ -129,8 +127,7 @@ object TappingCalculator {
     fun calculate(input: TappingInput): TappingResult {
         val m = input.material
         val th = input.thread
-        val f = Fmt(input.units, input.lang)
-        val L = input.lang
+        val f = Fmt(input.units)
         val advice = mutableListOf<Advice>()
         val d = th.majorDiameter
         val p = th.pitch
@@ -145,72 +142,54 @@ object TappingCalculator {
         val percent = if (forming) ThreadMath.percentThreadForm(d, p, drill) else ThreadMath.percentThreadCut(d, p, drill)
         if (drill < th.minorDiameterMin - 1e-6 && !forming) {
             advice += Advice.caution(
-                L.t(
-                    "Drill is below the minimum minor diameter (${f.len(th.minorDiameterMin)}): high torque, tap breakage risk.",
-                    "Matkap minimum diş dibi çapının (${f.len(th.minorDiameterMin)}) altında: yüksek tork, kılavuz kırılma riski.",
-                ),
+                "Drill is below the minimum minor diameter (${f.len(th.minorDiameterMin)}): high torque, tap breakage risk.",
             )
         }
         th.minorDiameterMax?.let { maxMinor ->
             if (!forming && drill > maxMinor + 1e-6) {
                 advice += Advice.caution(
-                    L.t(
-                        "Drill exceeds the maximum minor diameter (${f.len(maxMinor)}): thread will be out of tolerance.",
-                        "Matkap maksimum diş dibi çapını (${f.len(maxMinor)}) aşıyor: diş tolerans dışı kalır.",
-                    ),
+                    "Drill exceeds the maximum minor diameter (${f.len(maxMinor)}): thread will be out of tolerance.",
                 )
             }
         }
         if (percent > 85 && !forming) {
             advice += Advice.caution(
-                L.t(
-                    "Above ≈85% thread adds torque but almost no strength.",
-                    "≈%85 üzeri diş oluşma oranı torku artırır ama mukavemete neredeyse hiç katkı vermez.",
-                ),
+                "Above ≈85% thread adds torque but almost no strength.",
             )
         }
         if (forming && !m.formTappable) {
             advice += Advice.danger(
-                L.t(
-                    "Form tapping is not recommended for ${m.name.lowercase()} (brittle / low ductility). Use a cutting tap.",
-                    "${L.tx(m.name)} için ezme (form) kılavuz önerilmez (gevrek / düşük süneklik). Kesme kılavuzu kullanın.",
-                ),
+                "Form tapping is not recommended for ${m.name.lowercase()} (brittle / low ductility). Use a cutting tap.",
             )
         }
 
         // --- Speed -----------------------------------------------------------------------------------
         val coatingFactor = (input.coating.speedFactor(m.family) ?: 1.0).coerceAtMost(1.3)
-        input.coating.incompatibilityReason(m.family, L)?.let { advice += Advice.caution(it) }
+        input.coating.incompatibilityReason(m.family)?.let { advice += Advice.caution(it) }
         var vcRec = m.tapVc * substrateFactor(input.tapMaterial) * coatingFactor * input.tapType.speedFactor
         if (m.tapVc <= 0.0) {
             advice += Advice.danger(
-                L.t(
-                    "Tapping ${m.name.lowercase()} is not recommended — thread mill instead.",
-                    "${L.tx(m.name)} malzemeye kılavuz çekmek önerilmez — diş frezesi kullanın.",
-                ),
+                "Tapping ${m.name.lowercase()} is not recommended — thread mill instead.",
             )
             vcRec = 1.0
         }
         if (m.group == IsoGroup.H && input.tapMaterial != ToolMaterial.CARBIDE) {
             advice += Advice.danger(
-                L.t("Only carbide taps are suitable for hardened material.", "Sertleştirilmiş malzemede yalnızca karbür kılavuz kullanılabilir."),
+                "Only carbide taps are suitable for hardened material.",
             )
         }
         var rpm = CuttingBasics.rpm(vcRec * input.speedPercent / 100.0, d)
         val maxTapRpm = (input.machine.maxRpm * 0.5).coerceAtLeast(input.machine.minRpm)
         if (rpm > maxTapRpm) {
             advice += Advice.info(
-                L.t(
-                    "Limited to ${f.rpm(maxTapRpm)} (≈50% of spindle max) so the spindle can reverse at depth.",
-                    "İş mili dipte yön değiştirebilsin diye ${f.rpm(maxTapRpm)} ile sınırlandı (maks. devrin ≈%50'si).",
-                ),
+                "Limited to ${f.rpm(maxTapRpm)} (≈50% of spindle max) so the spindle can reverse at depth.",
             )
             rpm = maxTapRpm
         }
         val feed = rpm * p
         if (feed > input.machine.maxFeed) {
             rpm = input.machine.maxFeed / p
-            advice += Advice.caution(feedLimitedText(L, f.rpm(rpm)))
+            advice += Advice.caution(feedLimitedText(f.rpm(rpm)))
         }
         val vc = CuttingBasics.cuttingSpeed(rpm, d)
 
@@ -244,71 +223,47 @@ object TappingCalculator {
         // --- Advice ----------------------------------------------------------------------------------
         when {
             sf < 1.5 -> advice += Advice.danger(
-                L.t(
-                    "Torque ≈ ${f.torque(torque)} is close to the tap's estimated breaking torque (${f.torque(breaking)}).",
-                    "Tork ≈ ${f.torque(torque)}, kılavuzun tahmini kırılma torkuna (${f.torque(breaking)}) çok yakın.",
-                ),
+                "Torque ≈ ${f.torque(torque)} is close to the tap's estimated breaking torque (${f.torque(breaking)}).",
             )
             sf < 2.5 -> advice += Advice.caution(
-                L.t(
-                    "Tap safety factor only ${f.num(sf)} — use a torque-limiting holder or reduce % thread.",
-                    "Kılavuz emniyet katsayısı yalnızca ${f.num(sf)} — tork sınırlamalı tutucu kullanın ya da diş oluşma oranını azaltın.",
-                ),
+                "Tap safety factor only ${f.num(sf)} — use a torque-limiting holder or reduce % thread.",
             )
         }
         if (input.blindHole && input.tapType == TapType.SPIRAL_POINT) {
             advice += Advice.caution(
-                L.t(
-                    "Spiral point taps push chips ahead — use them in through holes (or leave a deep sump).",
-                    "Spiral uçlu kılavuz talaşı ileri iter — boydan boya delikte kullanın (ya da derin talaş cebi bırakın).",
-                ),
+                "Spiral point taps push chips ahead — use them in through holes (or leave a deep sump).",
             )
         }
         if (!input.blindHole && input.tapType == TapType.SPIRAL_FLUTE && m.group != IsoGroup.N) {
             advice += Advice.info(
-                L.t("Spiral point taps are stronger and faster for through holes.", "Boydan boya delikte spiral uçlu kılavuz daha sağlam ve hızlıdır."),
+                "Spiral point taps are stronger and faster for through holes.",
             )
         }
         if (input.blindHole && input.chamfer == TapChamfer.TAPER) {
             advice += Advice.caution(
-                L.t(
-                    "Taper chamfer needs ${f.len(chamferLength)} of extra depth in blind holes.",
-                    "Konik giriş kör delikte ${f.len(chamferLength)} ek derinlik ister.",
-                ),
+                "Taper chamfer needs ${f.len(chamferLength)} of extra depth in blind holes.",
             )
         }
         if (m.group == IsoGroup.K && input.tapType == TapType.SPIRAL_FLUTE) {
             advice += Advice.info(
-                L.t(
-                    "Cast iron makes short chips: straight-flute taps work well even in blind holes.",
-                    "Döküm kısa talaş verir: düz kanallı kılavuz kör delikte bile iyi çalışır.",
-                ),
+                "Cast iron makes short chips: straight-flute taps work well even in blind holes.",
             )
         }
         if (input.threadDepth > 2.5 * d) {
             advice += Advice.caution(
-                L.t(
-                    "Thread deeper than 2.5×D adds torque without strength; 1–1.5×D engagement is enough in steel.",
-                    "2,5×D'den derin diş mukavemet katmadan torku artırır; çelikte 1–1,5×D diş boyu yeterlidir.",
-                ),
+                "Thread deeper than 2.5×D adds torque without strength; 1–1.5×D engagement is enough in steel.",
             )
         }
 val clutch = f.torque(minOf(torque * 1.5, breaking * 0.7))
         advice += Advice.info(
-            L.t(
-                "Holder: rigid tapping if synchronised, otherwise tension/compression. Set a torque clutch to ≈$clutch.",
-                "Tutucu: senkron ise rijit kılavuz çekme, değilse yaylı (çekme/basma) tutucu. Tork kavramasını ≈$clutch değerine ayarlayın.",
-            ),
+            "Holder: rigid tapping if synchronised, otherwise tension/compression. Set a torque clutch to ≈$clutch.",
         )
         advice += Advice.info(
-            L.t(
-                "Blind hole: drill at least ${f.len(minDrillDepth)} deep for ${f.len(input.threadDepth)} of full thread.",
-                "Kör delik: ${f.len(input.threadDepth)} tam diş için en az ${f.len(minDrillDepth)} derin delin.",
-            ),
+            "Blind hole: drill at least ${f.len(minDrillDepth)} deep for ${f.len(input.threadDepth)} of full thread.",
         )
         // Feed per revolution is the pitch, so only speed moves the tap along its Taylor curve.
         val life = ToolLife.estimate(ToolLife.referenceMinutes(input.tapMaterial, material = m), input.tapMaterial.taylorN, vRef = vcRec, v = vc)
-        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText(L))
+        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText())
         val tapTime = input.threadDepth / max(rpm * p, 1e-6)
 
         return TappingResult(

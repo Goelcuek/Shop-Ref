@@ -6,13 +6,11 @@ on:
     paths:
       - "core/**"
       - "web/**"
-      - "tools/**"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "core/**"
       - "web/**"
-      - "tools/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -37,8 +35,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile calculation engine to JavaScript
         run: ./gradlew -p core compileProductionExecutableKotlinJs --console=plain
-      - name: Check translations
-        run: python3 tools/check_i18n.py
       - name: Bundle single-file page
         run: python3 web/build.py
       - uses: actions/setup-node@v4

@@ -32,8 +32,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run core unit tests
         run: ./gradlew -p core jvmTest --console=plain
-      - name: Check translations
-        run: python3 tools/check_i18n.py
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -123,7 +121,7 @@ jobs:
           files: dist/*.apk
           generate_release_notes: true
           body: |
-            Offline machining reference and feeds & speeds calculator for Android 8.0+, in English and Turkish.
+            Offline machining reference and feeds & speeds calculator for Android 8.0+.
             Web version: https://goelcuek.github.io/Shop-Ref/
 
             **Install:** download `shop-ref-release.apk` on the phone, open it and allow "install unknown apps".

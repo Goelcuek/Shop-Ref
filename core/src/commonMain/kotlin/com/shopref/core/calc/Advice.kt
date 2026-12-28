@@ -1,6 +1,5 @@
 package com.shopref.core.calc
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.units.Quantity
 import com.shopref.core.units.UnitSystem
 import com.shopref.core.units.formatNumber
@@ -17,35 +16,29 @@ data class Advice(val level: Level, val text: String) {
 }
 
 /** Unit-aware formatting for advice text (base values are metric). */
-class Fmt(val units: UnitSystem, val lang: Lang = Lang.EN) {
-    fun len(mm: Double) = Quantity.LENGTH.formatWithUnit(mm, units, if (units == UnitSystem.METRIC) 2 else 3, lang)
-    fun chip(mm: Double) = Quantity.CHIP_LOAD.formatWithUnit(mm, units, lang = lang)
-    fun speed(mMin: Double) = Quantity.CUTTING_SPEED.formatWithUnit(mMin, units, lang = lang)
-    fun feed(mmMin: Double) = Quantity.FEED_RATE.formatWithUnit(mmMin, units, lang = lang)
-    fun power(kw: Double) = Quantity.POWER.formatWithUnit(kw, units, lang = lang)
-    fun force(n: Double) = Quantity.FORCE.formatWithUnit(n, units, lang = lang)
-    fun torque(nm: Double) = Quantity.TORQUE.formatWithUnit(nm, units, lang = lang)
-    fun stress(mpa: Double) = Quantity.STRESS.formatWithUnit(mpa, units, lang = lang)
-    fun deflection(mm: Double) = Quantity.DEFLECTION.formatWithUnit(mm * 1000.0, units, lang = lang)
-    fun rpm(rpm: Double) = Quantity.SPINDLE_SPEED.formatWithUnit(rpm, units, lang = lang)
+class Fmt(val units: UnitSystem) {
+    fun len(mm: Double) = Quantity.LENGTH.formatWithUnit(mm, units, if (units == UnitSystem.METRIC) 2 else 3)
+    fun chip(mm: Double) = Quantity.CHIP_LOAD.formatWithUnit(mm, units)
+    fun speed(mMin: Double) = Quantity.CUTTING_SPEED.formatWithUnit(mMin, units)
+    fun feed(mmMin: Double) = Quantity.FEED_RATE.formatWithUnit(mmMin, units)
+    fun power(kw: Double) = Quantity.POWER.formatWithUnit(kw, units)
+    fun force(n: Double) = Quantity.FORCE.formatWithUnit(n, units)
+    fun torque(nm: Double) = Quantity.TORQUE.formatWithUnit(nm, units)
+    fun stress(mpa: Double) = Quantity.STRESS.formatWithUnit(mpa, units)
+    fun deflection(mm: Double) = Quantity.DEFLECTION.formatWithUnit(mm * 1000.0, units)
+    fun rpm(rpm: Double) = Quantity.SPINDLE_SPEED.formatWithUnit(rpm, units)
     fun num(v: Double, decimals: Int = 1) = formatNumber(v, decimals)
 }
 
-/** "Using N% of available spindle power." in the requested language. */
-internal fun powerShareText(lang: Lang, power: Double, available: Double): String {
+/** "Using N% of available spindle power.". */
+internal fun powerShareText(power: Double, available: Double): String {
     val pct = (100 * power / available).toInt()
-    return lang.t("Using $pct% of available spindle power.", "Mevcut iş mili gücünün %$pct kadarı kullanılıyor.")
+    return "Using $pct% of available spindle power."
 }
 
-internal fun feedLimitedText(lang: Lang, rpm: String): String = lang.t(
-    "Feed limited by the machine; spindle reduced to $rpm.",
-    "İlerleme makine sınırında; devir $rpm değerine düşürüldü.",
-)
+internal fun feedLimitedText(rpm: String): String = "Feed limited by the machine; spindle reduced to $rpm."
 
-internal fun toolLifeOutsideText(lang: Lang): String = lang.t(
-    "Speed or chip load is far from the recommendation, outside the range where the Taylor tool-life model holds.",
-    "Hız veya diş başı ilerleme önerilenden çok uzak; Taylor takım ömrü modelinin geçerli olduğu aralığın dışında.",
-)
+internal fun toolLifeOutsideText(): String = "Speed or chip load is far from the recommendation, outside the range where the Taylor tool-life model holds."
 
 /** Basic speed/feed relations shared by all operations. */
 object CuttingBasics {

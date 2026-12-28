@@ -1,6 +1,5 @@
 package com.shopref.core.calc
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.Family
 import com.shopref.core.material.IsoGroup
 import com.shopref.core.material.Material
@@ -86,7 +85,6 @@ data class TurningInput(
     val cuttingSpeed: Double? = null,
     val machine: Machine = Machine.PRESETS.last(),
     val units: UnitSystem = UnitSystem.METRIC,
-    val lang: Lang = Lang.EN,
 )
 
 data class TurningResult(
@@ -151,8 +149,7 @@ object TurningCalculator {
 
     fun calculate(input: TurningInput): TurningResult {
         val m = input.material
-        val f = Fmt(input.units, input.lang)
-        val L = input.lang
+        val f = Fmt(input.units)
         val advice = mutableListOf<Advice>()
         val ap = (input.ap ?: defaultDepth(input)).coerceAtLeast(0.01)
         val fn = (input.feed ?: defaultFeed(input)).coerceAtLeast(0.005)
@@ -160,10 +157,7 @@ object TurningCalculator {
 
         val gradeFactor = input.grade.speedFactor(m.family) ?: run {
             advice += Advice.danger(
-                L.t(
-                    "${input.grade.label} is not suitable for ${m.name.lowercase()}.",
-                    "${L.tx(input.grade.label)}, ${L.tx(m.name)} için uygun değil.",
-                ),
+                "${input.grade.label} is not suitable for ${m.name.lowercase()}.",
             )
             1.0
         }
@@ -173,10 +167,7 @@ object TurningCalculator {
         if (rpm > machine.maxRpm) {
             val vcMax = f.speed(CuttingBasics.cuttingSpeed(machine.maxRpm, dia))
             advice += Advice.caution(
-                L.t(
-                    "Spindle limited to ${f.rpm(machine.maxRpm)} — cutting speed $vcMax.",
-                    "İş mili ${f.rpm(machine.maxRpm)} ile sınırlı — kesme hızı $vcMax.",
-                ),
+                "Spindle limited to ${f.rpm(machine.maxRpm)} — cutting speed $vcMax.",
             )
             rpm = machine.maxRpm
         }
@@ -218,56 +209,41 @@ object TurningCalculator {
         if (power > available) {
             val apMax = f.len(ap * available / power)
             advice += Advice.danger(
-                L.t(
-                    "Needs ${f.power(power)} but only ${f.power(available)} is available — reduce depth to ≈$apMax.",
-                    "${f.power(power)} güç gerekiyor ama yalnızca ${f.power(available)} mevcut — paso derinliğini ≈$apMax değerine düşürün.",
-                ),
+                "Needs ${f.power(power)} but only ${f.power(available)} is available — reduce depth to ≈$apMax.",
             )
         } else if (power > 0.85 * available) {
-            advice += Advice.caution(powerShareText(L, power, available))
+            advice += Advice.caution(powerShareText(power, available))
         }
         if (machine.maxTorqueNm > 0 && torque > machine.maxTorqueNm) {
             advice += Advice.danger(
-                L.t(
-                    "Spindle torque ${f.torque(torque)} exceeds the machine's ${f.torque(machine.maxTorqueNm)}.",
-                    "İş mili torku ${f.torque(torque)}, makinenin ${f.torque(machine.maxTorqueNm)} sınırını aşıyor.",
-                ),
+                "Spindle torque ${f.torque(torque)} exceeds the machine's ${f.torque(machine.maxTorqueNm)}.",
             )
         }
         if (ap < 0.66 * input.noseRadius) {
             advice += Advice.caution(
-                L.t(
-                    "Depth of cut is less than ⅔ of the nose radius: poor chip control and vibration.",
-                    "Paso derinliği uç radyüsünün ⅔'ünden küçük: kötü talaş kontrolü ve titreşim.",
-                ),
+                "Depth of cut is less than ⅔ of the nose radius: poor chip control and vibration.",
             )
         }
         if (fn > 0.8 * input.noseRadius) {
             advice += Advice.caution(
-                L.t(
-                    "Feed exceeds 0.8× nose radius: risk of edge breakage and poor finish.",
-                    "İlerleme uç radyüsünün 0,8 katını aşıyor: kenar kırılması ve kötü yüzey riski.",
-                ),
+                "Feed exceeds 0.8× nose radius: risk of edge breakage and poor finish.",
             )
         }
         if (fn < 0.05 && m.group == IsoGroup.M) {
-            advice += Advice.caution(L.t("Very light feed in stainless causes work hardening.", "Paslanmazda çok düşük ilerleme pekleşmeye yol açar."))
+            advice += Advice.caution("Very light feed in stainless causes work hardening.")
         }
         if (m.group == IsoGroup.H && input.grade == InsertGrade.COATED_CARBIDE) {
             advice += Advice.info(
-                L.t(
-                    "CBN or mixed ceramic inserts give much higher speeds and tool life in hardened steel.",
-                    "Sertleştirilmiş çelikte CBN veya karışık seramik uçlar çok daha yüksek hız ve ömür sağlar.",
-                ),
+                "CBN or mixed ceramic inserts give much higher speeds and tool life in hardened steel.",
             )
         }
-        if (m.notes.isNotBlank()) advice += Advice.info(L.tx(m.notes))
+        if (m.notes.isNotBlank()) advice += Advice.info(m.notes)
 
         val life = ToolLife.estimate(
             (if (input.grade == InsertGrade.HSS) 60.0 else 15.0) * ToolLife.slowWearFactor(m), input.grade.taylorN,
             vRef = vcRec, v = vc, hRef = defaultFeed(input), h = fn,
         )
-        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText(L))
+        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText())
 
         return TurningResult(
             input = input, ap = ap, feed = fn, vcRecommended = vcRec, vc = vc, rpm = rpm, feedRate = feedRate,

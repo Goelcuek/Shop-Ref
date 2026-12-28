@@ -1,7 +1,7 @@
 package com.shopref.app.ui.components
 
-import com.shopref.app.ui.LocalLang
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
@@ -23,7 +25,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +43,11 @@ import com.shopref.core.calc.ToolLife
 import com.shopref.core.material.IsoGroup
 import com.shopref.core.units.Quantity
 import com.shopref.core.units.UnitSystem
-import com.shopref.core.units.formatNumber
 import com.shopref.core.units.formatSignificant
 import kotlin.math.roundToInt
 
 @Composable
 fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val L = LocalLang.current
     ElevatedCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -51,16 +56,53 @@ fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composab
     }
 }
 
+/** A result card that starts closed: title and headline value, with the detail on demand. */
+@Composable
+fun FoldCard(title: String, headline: String, valueColor: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable(title) { mutableStateOf(false) }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(headline, style = MaterialTheme.typography.bodyMedium, color = valueColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(
+                if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (open) "Hide $title" else "Show $title",
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        if (open) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        }
+    }
+}
+
+/** Less-used inputs behind one line at the end of a form; [active] names overrides in effect while closed. */
+@Composable
+fun MoreOptions(active: String = "", content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) {
+        Text(if (open) "Fewer options" else if (active.isEmpty()) "More options" else "More options ($active)")
+    }
+    if (open) Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** "speed 120% · feed 90%" for overrides that differ from 100%, or empty. */
+fun activeOverrides(speed: Double, feed: Double = 100.0): String = listOfNotNull(
+    if (speed != 100.0) "speed ${speed.roundToInt()}%" else null,
+    if (feed != 100.0) "feed ${feed.roundToInt()}%" else null,
+).joinToString(" · ")
+
 /** Two fields side by side. */
 @Composable
 fun FieldRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    val L = LocalLang.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
 fun ResultRow(label: String, value: String, modifier: Modifier = Modifier, emphasize: Boolean = false, valueColor: Color? = null) {
-    val L = LocalLang.current
     Row(modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         Text(
@@ -75,8 +117,7 @@ fun ResultRow(label: String, value: String, modifier: Modifier = Modifier, empha
 
 @Composable
 fun QuantityRow(label: String, base: Double, quantity: Quantity, units: UnitSystem, emphasize: Boolean = false, decimals: Int? = null, valueColor: Color? = null) {
-    val L = LocalLang.current
-    ResultRow(label, quantity.formatWithUnit(base, units, decimals ?: quantity.decimals(units), L), emphasize = emphasize, valueColor = valueColor)
+    ResultRow(label, quantity.formatWithUnit(base, units, decimals ?: quantity.decimals(units)), emphasize = emphasize, valueColor = valueColor)
 }
 
 @Composable
@@ -85,42 +126,34 @@ fun ThinDivider() = HorizontalDivider(Modifier.padding(vertical = 4.dp))
 /** A rough estimate shown to two significant figures. */
 @Composable
 fun EstimateRow(label: String, base: Double, quantity: Quantity, units: UnitSystem) {
-    val L = LocalLang.current
-    val unit = quantity.label(units, L)
+    val unit = quantity.label(units)
     ResultRow(label, formatSignificant(quantity.toDisplay(base, units)) + if (unit.isEmpty()) "" else " $unit")
 }
 
-/** Tool-life estimate: minutes of cutting, what they buy ([content]) and the model behind them. */
+/** Tool-life estimate: minutes of cutting, what they buy ([content]) and how that compares. */
 @Composable
 fun ToolLifeCard(life: ToolLife.Estimate, content: @Composable ColumnScope.() -> Unit = {}) {
-    val L = LocalLang.current
-    SectionCard(L.tx("Tool life (estimate)")) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(formatSignificant(life.minutes), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                " " + L.tx("min of cutting"), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-        Text(
-            L.tx("{0}% of the life at the standard recommendation ({1} min)", (life.factor * 100).roundToInt(), formatSignificant(life.referenceMinutes)),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    FoldCard("Tool life (estimate)", "≈ ${formatSignificant(life.minutes)} min") {
         content()
-        SmallNote(
-            L.tx(
-                "Extended Taylor: T = Tref·(vref/v)^(1/n)·(href/h)^(0.3/n), n = {0}. Expect ±50% with coolant, runout and work-holding.",
-                formatNumber(life.n, 3).trimEnd('0').trimEnd('.'),
-            ),
-        )
+        ResultRow("Compared with the recommended cut", "${(life.factor * 100).roundToInt()}%")
+        SmallNote("A rough guide: expect ±50% with coolant, runout and work-holding.")
     }
+}
+
+/** Warnings stay visible; informational tips fold away. */
+@Composable
+fun Warnings(advice: List<Advice>) = AdviceList(advice.filter { it.level != Advice.Level.INFO })
+
+@Composable
+fun Tips(advice: List<Advice>) {
+    val tips = advice.filter { it.level == Advice.Level.INFO }
+    if (tips.isNotEmpty()) FoldCard("Tips", tips.size.toString()) { AdviceList(tips) }
 }
 
 fun toolLifeSummary(label: String, life: ToolLife.Estimate) = SummaryItem(label, formatSignificant(life.minutes), "min")
 
 @Composable
 fun AdviceList(advice: List<Advice>, modifier: Modifier = Modifier) {
-    val L = LocalLang.current
     if (advice.isEmpty()) return
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         advice.sortedByDescending { it.level.ordinal }.forEach { AdviceItem(it) }
@@ -129,7 +162,6 @@ fun AdviceList(advice: List<Advice>, modifier: Modifier = Modifier) {
 
 @Composable
 fun AdviceItem(advice: Advice) {
-    val L = LocalLang.current
     val (bg, fg) = when (advice.level) {
         Advice.Level.DANGER -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
         Advice.Level.CAUTION -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
@@ -156,7 +188,6 @@ fun AdviceItem(advice: Advice) {
 
 @Composable
 fun IsoBadge(group: IsoGroup, modifier: Modifier = Modifier) {
-    val L = LocalLang.current
     val color = Color(group.color)
     Box(
         modifier
@@ -176,7 +207,6 @@ fun IsoBadge(group: IsoGroup, modifier: Modifier = Modifier) {
 
 @Composable
 fun SmallNote(text: String, modifier: Modifier = Modifier) {
-    val L = LocalLang.current
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
@@ -211,7 +241,6 @@ fun summaryWarnColor(ratio: Double): Color? = when {
  */
 @Composable
 fun SummaryBar(items: List<SummaryItem>, modifier: Modifier = Modifier) {
-    val L = LocalLang.current
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
         shadowElevation = 4.dp,
@@ -230,7 +259,6 @@ fun SummaryBar(items: List<SummaryItem>, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SummaryCell(item: SummaryItem, modifier: Modifier = Modifier) {
-    val L = LocalLang.current
     val fg = MaterialTheme.colorScheme.onPrimaryContainer
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(item.label, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f), maxLines = 1)
@@ -244,7 +272,7 @@ private fun SummaryCell(item: SummaryItem, modifier: Modifier = Modifier) {
             )
             if (item.unit.isNotEmpty()) {
                 Spacer(Modifier.width(3.dp))
-                Text(L.tx(item.unit), style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+                Text(item.unit, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
             }
         }
     }

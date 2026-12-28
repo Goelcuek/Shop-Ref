@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,17 +48,14 @@ enum class Tab(val label: String, val title: String, val icon: ImageVector) {
 }
 
 @Composable
-fun ShopRefApp(store: KeyValueStore, systemLanguage: String = "en") {
-    val settings = remember { AppSettings(store, systemLanguage) }
-    CompositionLocalProvider(LocalLang provides settings.lang) {
-        AppScaffold(store, settings)
-    }
+fun ShopRefApp(store: KeyValueStore) {
+    val settings = remember { AppSettings(store) }
+    AppScaffold(store, settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
-    val L = LocalLang.current
     val session = remember { Session(store) }
     val milling = remember { MillingState() }
     val drilling = remember { DrillingState() }
@@ -75,9 +71,9 @@ private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
 
     val canGoBack = showSettings || (tab == Tab.REFERENCE && refPage != null)
     val title = when {
-        showSettings -> L.tx("Settings")
-        tab == Tab.REFERENCE && refPage != null -> L.tx(refPage!!.title)
-        else -> L.tx(tab.title)
+        showSettings -> "Settings"
+        tab == Tab.REFERENCE && refPage != null -> refPage!!.title
+        else -> tab.title
     }
 
     Scaffold(
@@ -87,7 +83,7 @@ private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
                 navigationIcon = {
                     if (canGoBack) {
                         IconButton(onClick = { if (showSettings) showSettings = false else refPage = null }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = L.tx("Back"))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     }
                 },
@@ -102,7 +98,7 @@ private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
                             Text(if (settings.units == UnitSystem.METRIC) "mm" else "inch")
                         }
                         IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = L.tx("Settings"))
+                            Icon(Icons.Default.Settings, contentDescription = "Settings")
                         }
                     }
                 },
@@ -118,8 +114,8 @@ private fun AppScaffold(store: KeyValueStore, settings: AppSettings) {
                                 if (tab == t && t == Tab.REFERENCE) refPage = null
                                 tab = t
                             },
-                            icon = { Icon(t.icon, contentDescription = L.tx(t.label)) },
-                            label = { Text(L.tx(t.label)) },
+                            icon = { Icon(t.icon, contentDescription = t.label) },
+                            label = { Text(t.label) },
                             modifier = Modifier.testTag("tab_${t.name}"),
                         )
                     }

@@ -1,6 +1,5 @@
 package com.shopref.core.calc
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.Family
 import com.shopref.core.material.IsoGroup
 import com.shopref.core.material.Material
@@ -156,8 +155,6 @@ data class MillingInput(
     val chipLoadLevel: ChipLoadLevel = ChipLoadLevel.STANDARD,
     /** Unit system used for advice text. */
     val units: UnitSystem = UnitSystem.METRIC,
-    /** Language of advice text. */
-    val lang: Lang = Lang.EN,
 )
 
 /**
@@ -377,8 +374,7 @@ object MillingCalculator {
 
     fun calculate(input: MillingInput): MillingResult {
         val m = input.material
-        val f = Fmt(input.units, input.lang)
-        val L = input.lang
+        val f = Fmt(input.units)
         val advice = mutableListOf<Advice>()
         val d = input.diameter.coerceAtLeast(0.1)
         val z = input.flutes.coerceAtLeast(1)
@@ -413,7 +409,7 @@ object MillingCalculator {
                 deff = min(d, input.chamferTipDiameter + 2.0 * ap * tan(half.toRad()))
                 lead = 90.0 - half
                 if (input.chamferTipDiameter + 2.0 * ap * tan(half.toRad()) > d) {
-                    advice += Advice.caution(L.t("Chamfer depth exceeds the cutter's diameter capacity.", "Pah derinliği frezenin çap kapasitesini aşıyor."))
+                    advice += Advice.caution("Chamfer depth exceeds the cutter's diameter capacity.")
                 }
             }
             MillToolType.HIGH_FEED, MillToolType.INDEXABLE -> lead = (input.leadAngleDeg ?: type.defaultLead).coerceIn(8.0, 90.0)
@@ -438,21 +434,18 @@ object MillingCalculator {
             }
         } else {
             input.toolMaterial.millingSpeed(m) ?: run {
-                input.toolMaterial.incompatibilityReason(m, L)?.let { advice += Advice.danger(it) }
+                input.toolMaterial.incompatibilityReason(m)?.let { advice += Advice.danger(it) }
                 if (input.toolMaterial.isHss) m.vcCarbide * 0.25 else m.vcCarbide
             }
         }
         if (insertData && input.toolMaterial.isHss) {
             advice += Advice.caution(
-                L.t(
-                    "Indexable cutters use carbide inserts; speeds assume coated carbide grades.",
-                    "Kesici uçlu frezeler karbür uç kullanır; hızlar kaplamalı karbür kaliteleri içindir.",
-                ),
+                "Indexable cutters use carbide inserts; speeds assume coated carbide grades.",
             )
         }
         val coatingFactor = if (insertData) 1.0 else {
             input.coating.speedFactor(m.family) ?: run {
-                input.coating.incompatibilityReason(m.family, L)?.let { advice += Advice.caution(it) }
+                input.coating.incompatibilityReason(m.family)?.let { advice += Advice.caution(it) }
                 1.0
             }
         }
@@ -488,10 +481,7 @@ object MillingCalculator {
         var radialUsed = radialThinning
         if (radialThinning > radialCap) {
             advice += Advice.info(
-                L.t(
-                    "Chip-thinning factor capped at ${radialCap.toInt()}× (calculated ${f.num(radialThinning)}×).",
-                    "Talaş incelme katsayısı ${radialCap.toInt()}× ile sınırlandı (hesaplanan ${f.num(radialThinning)}×).",
-                ),
+                "Chip-thinning factor capped at ${radialCap.toInt()}× (calculated ${f.num(radialThinning)}×).",
             )
             radialUsed = radialCap
         }
@@ -503,19 +493,13 @@ object MillingCalculator {
         if (rpm > machine.maxRpm) {
             val vcMax = f.speed(CuttingBasics.cuttingSpeed(machine.maxRpm, deff))
             advice += Advice.caution(
-                L.t(
-                    "Spindle limited to ${f.rpm(machine.maxRpm)} — cutting speed reduced to $vcMax (chip load kept).",
-                    "İş mili ${f.rpm(machine.maxRpm)} ile sınırlı — kesme hızı $vcMax değerine düştü (diş başı ilerleme korundu).",
-                ),
+                "Spindle limited to ${f.rpm(machine.maxRpm)} — cutting speed reduced to $vcMax (chip load kept).",
             )
             rpm = machine.maxRpm
         }
         if (rpm < machine.minRpm) {
             advice += Advice.caution(
-                L.t(
-                    "Below the spindle minimum: running at ${f.rpm(machine.minRpm)} increases cutting speed and wear.",
-                    "İş mili alt sınırının altında: ${f.rpm(machine.minRpm)} ile çalışmak kesme hızını ve aşınmayı artırır.",
-                ),
+                "Below the spindle minimum: running at ${f.rpm(machine.minRpm)} increases cutting speed and wear.",
             )
             rpm = machine.minRpm
         }
@@ -523,10 +507,7 @@ object MillingCalculator {
         if (feed > machine.maxFeed) {
             val newRpm = machine.maxFeed / (fz * z)
             advice += Advice.caution(
-                L.t(
-                    "Feed limited to ${f.feed(machine.maxFeed)} — spindle speed reduced to ${f.rpm(newRpm)} to hold chip load.",
-                    "İlerleme ${f.feed(machine.maxFeed)} ile sınırlı — diş başı ilerlemeyi korumak için devir ${f.rpm(newRpm)} değerine düşürüldü.",
-                ),
+                "Feed limited to ${f.feed(machine.maxFeed)} — spindle speed reduced to ${f.rpm(newRpm)} to hold chip load.",
             )
             rpm = newRpm
             feed = machine.maxFeed
@@ -594,140 +575,94 @@ object MillingCalculator {
         if (power > available) {
             val apMax = ap * available / power
             advice += Advice.danger(
-                L.t(
-                    "Needs ${f.power(power)} at the tool but only ${f.power(available)} is available " +
+                "Needs ${f.power(power)} at the tool but only ${f.power(available)} is available " +
                         "at this speed. Reduce axial depth to ≈${f.len(apMax)} or lower the feed.",
-                    "Takımda ${f.power(power)} güç gerekiyor ama bu devirde yalnızca ${f.power(available)} mevcut. " +
-                        "Eksenel derinliği ≈${f.len(apMax)} değerine düşürün ya da ilerlemeyi azaltın.",
-                ),
             )
         } else if (power > 0.85 * available) {
-            advice += Advice.caution(powerShareText(L, power, available))
+            advice += Advice.caution(powerShareText(power, available))
         }
         if (defl != null) {
             if (defl.tipDeflection > 4 * limit) {
                 advice += Advice.danger(
-                    L.t(
-                        "Tool deflection ${f.deflection(defl.tipDeflection)} is high — reduce stick-out, ae or ap.",
-                        "Takım esnemesi ${f.deflection(defl.tipDeflection)} çok yüksek — sarkma boyunu, ae veya ap'yi azaltın.",
-                    ),
+                    "Tool deflection ${f.deflection(defl.tipDeflection)} is high — reduce stick-out, ae or ap.",
                 )
             } else if (defl.tipDeflection > limit) {
                 advice += Advice.caution(
-                    L.t(
-                        "Tool deflection ${f.deflection(defl.tipDeflection)} exceeds the ${f.deflection(limit)} guideline.",
-                        "Takım esnemesi ${f.deflection(defl.tipDeflection)}, önerilen ${f.deflection(limit)} sınırını aşıyor.",
-                    ),
+                    "Tool deflection ${f.deflection(defl.tipDeflection)} exceeds the ${f.deflection(limit)} guideline.",
                 )
             }
             val allow = allowable
             if (defl.maxBendingStress > allow) {
                 advice += Advice.danger(
-                    L.t(
-                        "Bending stress ${f.stress(defl.maxBendingStress)} exceeds the ${f.stress(allow)} guideline — high breakage risk.",
-                        "Eğilme gerilmesi ${f.stress(defl.maxBendingStress)}, önerilen ${f.stress(allow)} sınırını aşıyor — yüksek kırılma riski.",
-                    ),
+                    "Bending stress ${f.stress(defl.maxBendingStress)} exceeds the ${f.stress(allow)} guideline — high breakage risk.",
                 )
             } else if (defl.maxBendingStress > 0.7 * allow) {
                 val share = (100 * defl.maxBendingStress / allow).toInt()
                 advice += Advice.caution(
-                    L.t(
-                        "Bending stress ${f.stress(defl.maxBendingStress)} is $share% of the guideline.",
-                        "Eğilme gerilmesi ${f.stress(defl.maxBendingStress)}, sınırın %$share kadarı.",
-                    ),
+                    "Bending stress ${f.stress(defl.maxBendingStress)} is $share% of the guideline.",
                 )
             }
             if (torsion > 0.6 * allow) {
                 advice += Advice.caution(
-                    L.t(
-                        "Torsional stress ${f.stress(torsion)} is high for this diameter.",
-                        "Burulma gerilmesi ${f.stress(torsion)} bu çap için yüksek.",
-                    ),
+                    "Torsional stress ${f.stress(torsion)} is high for this diameter.",
                 )
             }
         }
         val apInsert = apMaxInsertOf(input)
         if (apInsert == null && ap > lf) {
-            advice += Advice.danger(L.t("Axial depth exceeds the flute length (${f.len(lf)}).", "Eksenel derinlik ağız boyunu (${f.len(lf)}) aşıyor."))
+            advice += Advice.danger("Axial depth exceeds the flute length (${f.len(lf)}).")
         }
         if (apInsert != null && ap > apInsert * 1.001) {
             advice += Advice.danger(
-                if (type == MillToolType.DISC) L.t("Axial depth exceeds the cutter width (${f.len(apInsert)}).", "Eksenel derinlik freze genişliğini (${f.len(apInsert)}) aşıyor.")
-                else L.t(
-                    "Axial depth exceeds what the inserts can cut (≈${f.len(apInsert)}); use a larger insert or more passes.",
-                    "Eksenel derinlik ucun kesebileceğini (≈${f.len(apInsert)}) aşıyor; daha büyük uç kullanın ya da paso sayısını artırın.",
-                ),
+                if (type == MillToolType.DISC) "Axial depth exceeds the cutter width (${f.len(apInsert)})."
+                else "Axial depth exceeds what the inserts can cut (≈${f.len(apInsert)}); use a larger insert or more passes.",
             )
         }
         if (type == MillToolType.ROUND_INSERT && ap > 0.25 * insertSizeOf(input) && ap <= apInsert!!) {
             advice += Advice.info(
-                L.t(
-                    "Round inserts thin the chip most at ap ≤ 0.25·iC (${f.len(0.25 * insertSizeOf(input))}); deeper cuts need lower fz.",
-                    "Yuvarlak uçta talaş en çok ap ≤ 0,25·iC (${f.len(0.25 * insertSizeOf(input))}) iken incelir; daha derin kesimde fz düşer.",
-                ),
+                "Round inserts thin the chip most at ap ≤ 0.25·iC (${f.len(0.25 * insertSizeOf(input))}); deeper cuts need lower fz.",
             )
         }
         if (type == MillToolType.ROUGHING_END) {
             advice += Advice.info(
-                L.t(
-                    "Serrated edges leave a scalloped wall: leave 0.2–0.5 mm for a finishing pass.",
-                    "Tırtıllı kesici ağız dalgalı bir duvar bırakır: bitirme pasosu için 0,2–0,5 mm bırakın.",
-                ),
+                "Serrated edges leave a scalloped wall: leave 0.2–0.5 mm for a finishing pass.",
             )
         }
         if (type == MillToolType.DISC) {
             advice += Advice.info(
-                L.t(
-                    "Staggered-tooth disc cutters: enter half the inserts as z — each side edge cuts every other tooth.",
-                    "Şaşırtmalı dişli disk frezelerde z olarak uçların yarısını girin — her yan kenar bir atlayarak keser.",
-                ),
+                "Staggered-tooth disc cutters: enter half the inserts as z — each side edge cuts every other tooth.",
             )
         }
         if (!arbor && stick / d > 4.0) {
             advice += Advice.caution(
-                L.t(
-                    "Stick-out is ${f.num(stick / d)}×D: deflection and chatter risk rise with L³; use the shortest holder possible.",
-                    "Sarkma boyu ${f.num(stick / d)}×D: esneme ve tırlama riski L³ ile artar; olabilecek en kısa tutucuyu kullanın.",
-                ),
+                "Stick-out is ${f.num(stick / d)}×D: deflection and chatter risk rise with L³; use the shortest holder possible.",
             )
         }
         if (input.strategy == MillStrategy.SLOTTING && z > 3 && (m.family == Family.ALUMINUM || m.family == Family.MAGNESIUM || m.family == Family.PLASTIC)) {
             advice += Advice.caution(
-                L.t(
-                    "$z flutes in a full slot in ${m.family.label.lowercase()} risks chip packing; prefer 2–3 flutes.",
-                    "${L.tx(m.family.label)} malzemede tam kanalda $z ağız talaş sıkışması riski taşır; 2–3 ağız tercih edin.",
-                ),
+                "$z flutes in a full slot in ${m.family.label.lowercase()} risks chip packing; prefer 2–3 flutes.",
             )
         }
         if (input.strategy == MillStrategy.HEM && z < 4 && m.group != IsoGroup.N) {
             advice += Advice.info(
-                L.t(
-                    "HEM benefits from 5–7 flute tools in ${m.group.description.lowercase()}.",
-                    "${L.tx(m.group.description)} grubunda HEM için 5–7 ağızlı takımlar daha verimlidir.",
-                ),
+                "HEM benefits from 5–7 flute tools in ${m.group.description.lowercase()}.",
             )
         }
         if (fz * 1000 < 5.0) {
             advice += Advice.caution(
-                L.t(
-                    "Chip load ${f.chip(fz)} is very small — risk of rubbing and work hardening.",
-                    "Diş başı ilerleme ${f.chip(fz)} çok düşük — sürtünme ve pekleşme riski.",
-                ),
+                "Chip load ${f.chip(fz)} is very small — risk of rubbing and work hardening.",
             )
         }
         if (input.toolType == MillToolType.BALL_END && ap < 0.02 * d) {
             advice += Advice.info(
-                L.t(
-                    "Very shallow ball-nose cut: effective diameter only ${f.len(deff)}; tilt the tool if possible.",
-                    "Çok sığ küresel uç kesimi: efektif çap yalnızca ${f.len(deff)}; mümkünse takımı eğin.",
-                ),
+                "Very shallow ball-nose cut: effective diameter only ${f.len(deff)}; tilt the tool if possible.",
             )
         }
         if (m.group == IsoGroup.H && !input.climb) {
-            advice += Advice.caution(L.t("Use climb milling in hardened material.", "Sertleştirilmiş malzemede yukarı frezeleme (aynı yönlü) kullanın."))
+            advice += Advice.caution("Use climb milling in hardened material.")
         }
-        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText(L))
-        if (m.notes.isNotBlank()) advice += Advice.info(L.tx(m.notes))
+        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText())
+        if (m.notes.isNotBlank()) advice += Advice.info(m.notes)
 
         return MillingResult(
             input = input, ap = ap, ae = aeEff, effectiveDiameter = deff, leadAngleDeg = lead, rakeDeg = rake,

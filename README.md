@@ -2,7 +2,7 @@
 
 **Website: <https://goelcuek.github.io/Shop-Ref/>** · **Android APK: [latest release](https://github.com/Goelcuek/Shop-Ref/releases/latest)**
 
-An offline Android app and single-page website in the spirit of FSWizard / HSMAdvisor, in **English and Turkish**: feeds and speeds for milling, drilling,
+An offline Android app and single-page website in the spirit of FSWizard / HSMAdvisor: feeds and speeds for milling, drilling,
 reaming, tapping, thread milling and turning, with **cutting-force, torque, power and tool-deflection
 predictions built on published cutting-mechanics models**, plus a shop reference library (tap drills,
 drill sizes, clearance holes, counterbores, ISO fits, hardness, surface finish, unit conversion).
@@ -22,9 +22,6 @@ drill sizes, clearance holes, counterbores, ISO fits, hardness, surface finish, 
 chart with "nearest drill", ISO 273 & inch clearance holes, SHCS counterbores, flat-head countersinks, ISO 286
 fits calculator (H/G/F/E/D/JS/K/M/N/P/R/S holes, d–s shafts, IT4–IT13), hardness conversion, surface-finish
 grades, quick rpm/feed calculators, unit converter, full material data, and every formula with its source.
-
-**Languages:** English and Turkish (Türkçe), following the phone/browser language or chosen in Settings. Shop-floor
-terms use the jargon machinists actually say (e.g. *diş başı ilerleme*, *sarkma boyu*, *kılavuz*, *havşa*).
 
 **Tool life:** every calculator estimates the cutting time to the wear limit and what it buys — feed path and
 volume removed (milling), holes and metres drilled per drill, holes per tap, passes per insert edge — and how a
@@ -96,7 +93,7 @@ until then that job only prints a notice. The custom domain is added in the Clou
 `web/site.json` holds the site settings baked in at build time: `domain` (canonical URL and the only hosts
 where ads load) and the AdSense `client` (`ca-pub-…`) and `slot` ids. With a client set, the build writes
 `ads.txt`; the page shows one responsive banner in a strip below the app, away from the inputs. Consent for
-EEA/UK visitors comes from Google's consent message (AdSense → Privacy & messaging). `privacy.html` (EN/TR)
+EEA/UK visitors comes from Google's consent message (AdSense → Privacy & messaging). `privacy.html`
 is published next to the page and linked from the footer.
 
 ## Getting the APK
@@ -124,7 +121,6 @@ Requirements: JDK 17+, Android SDK (API 35). Android Studio Ladybug or newer ope
 
 ```bash
 ./gradlew -p core jvmTest       # calculation engine tests (no Android SDK needed)
-python3 tools/check_i18n.py     # every UI string has a Turkish translation
 ./gradlew -p core compileProductionExecutableKotlinJs && python3 web/build.py   # website → web/dist/index.html
 ./gradlew :app:assembleDebug    # APK in app/build/outputs/apk/debug/
 ./gradlew :app:connectedDebugAndroidTest   # UI smoke tests on a device/emulator
@@ -134,8 +130,7 @@ python3 tools/check_i18n.py     # every UI string has a Turkish translation
 
 ```
 core/   Kotlin Multiplatform library (JVM + JS): materials, tooling, calculators, reference data,
-        citations, EN/TR dictionary (+ tests); src/jsMain exposes the API used by the website
+        citations (+ tests); src/jsMain exposes the API used by the website
 app/    Android app (Jetpack Compose, Material 3), minSdk 26
 web/    Website: src/ (HTML, CSS, app.js), build.py bundles one HTML file, test/ browser smoke test
-tools/  check_i18n.py — fails CI when a UI string lacks a Turkish translation
 ```

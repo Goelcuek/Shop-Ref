@@ -1,6 +1,5 @@
 package com.shopref.core.units
 
-import com.shopref.core.i18n.Lang
 
 import kotlin.math.abs
 import kotlin.math.floor
@@ -63,8 +62,8 @@ enum class Quantity(
     NONE("", "", 1.0, 2, 2),
     ;
 
-    fun label(system: UnitSystem, lang: Lang = Lang.EN): String =
-        lang.tx(if (system == UnitSystem.METRIC) metricLabel else imperialLabel)
+    fun label(system: UnitSystem): String =
+        if (system == UnitSystem.METRIC) metricLabel else imperialLabel
 
     fun decimals(system: UnitSystem): Int = if (system == UnitSystem.METRIC) metricDecimals else imperialDecimals
 
@@ -79,8 +78,8 @@ enum class Quantity(
         formatNumber(toDisplay(base, system), decimals)
 
     /** Formats a base value for display, with the unit label appended. */
-    fun formatWithUnit(base: Double, system: UnitSystem, decimals: Int = decimals(system), lang: Lang = Lang.EN): String {
-        val label = label(system, lang)
+    fun formatWithUnit(base: Double, system: UnitSystem, decimals: Int = decimals(system)): String {
+        val label = label(system)
         val number = format(base, system, decimals)
         return if (label.isEmpty()) number else "$number $label"
     }

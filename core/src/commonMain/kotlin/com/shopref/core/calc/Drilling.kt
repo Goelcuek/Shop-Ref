@@ -1,6 +1,5 @@
 package com.shopref.core.calc
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.Material
 import com.shopref.core.tooling.Coating
 import com.shopref.core.tooling.Machine
@@ -53,7 +52,6 @@ data class DrillingInput(
     val feedPercent: Double = 100.0,
     val machine: Machine = Machine(),
     val units: UnitSystem = UnitSystem.METRIC,
-    val lang: Lang = Lang.EN,
 )
 
 data class DrillingResult(
@@ -111,8 +109,7 @@ object DrillingCalculator {
 
     fun calculate(input: DrillingInput): DrillingResult {
         val m = input.material
-        val f = Fmt(input.units, input.lang)
-        val L = input.lang
+        val f = Fmt(input.units)
         val advice = mutableListOf<Advice>()
         val d = input.diameter.coerceAtLeast(0.1)
         val type = input.drillType
@@ -131,10 +128,7 @@ object DrillingCalculator {
             substrate.isHss -> {
                 if (m.vcHss <= 0) {
                     advice += Advice.danger(
-                        L.t(
-                            "HSS drills are not suitable for ${m.name.lowercase()} — use carbide.",
-                            "HSS matkaplar ${L.tx(m.name)} için uygun değil — karbür kullanın.",
-                        ),
+                        "HSS drills are not suitable for ${m.name.lowercase()} — use carbide.",
                     )
                     m.vcCarbide * 0.25
                 } else m.vcHss * type.speedFactor * (if (substrate == ToolMaterial.HSS_CO) 1.15 else 1.0)
@@ -142,7 +136,7 @@ object DrillingCalculator {
             else -> m.vcCarbide * type.speedFactor
         }
         val coatingFactor = if (type == DrillType.INDEXABLE) 1.0 else input.coating.speedFactor(m.family) ?: run {
-            input.coating.incompatibilityReason(m.family, L)?.let { advice += Advice.caution(it) }
+            input.coating.incompatibilityReason(m.family)?.let { advice += Advice.caution(it) }
             1.0
         }
         val coolant = type == DrillType.CARBIDE_COOLANT
@@ -171,10 +165,7 @@ object DrillingCalculator {
         if (rpm > machine.maxRpm) {
             val vcMax = f.speed(CuttingBasics.cuttingSpeed(machine.maxRpm, d))
             advice += Advice.caution(
-                L.t(
-                    "Spindle limited to ${f.rpm(machine.maxRpm)} (cutting speed $vcMax).",
-                    "İş mili ${f.rpm(machine.maxRpm)} ile sınırlı (kesme hızı $vcMax).",
-                ),
+                "Spindle limited to ${f.rpm(machine.maxRpm)} (cutting speed $vcMax).",
             )
             rpm = machine.maxRpm
         }
@@ -183,7 +174,7 @@ object DrillingCalculator {
         if (feed > machine.maxFeed) {
             rpm = machine.maxFeed / fn
             feed = machine.maxFeed
-            advice += Advice.caution(feedLimitedText(L, f.rpm(rpm)))
+            advice += Advice.caution(feedLimitedText(f.rpm(rpm)))
         }
         val vc = CuttingBasics.cuttingSpeed(rpm, d)
 
@@ -205,94 +196,56 @@ object DrillingCalculator {
 
         // --- Peck strategy -------------------------------------------------------------------------
         val peck = when {
-            isReamer -> L.t(
-                "No pecking. Ream in one pass and retract at feed (or rapid out if the finish allows).",
-                "Gagalama yok. Tek pasoda raybalayın, ilerlemeyle geri çekin (yüzey izin veriyorsa hızlı çıkış).",
-            )
-            type == DrillType.SPOT -> L.t(
-                "Spot to a chamfer ≈0.1–0.2 mm larger than the drill so the drill centres on the spot cone.",
-                "Matkap punta konisine otursun diye pahı matkaptan ≈0,1–0,2 mm büyük açın.",
-            )
-            coolant && ld <= 8 -> L.t(
-                "No pecking needed with through-coolant up to 8×D.",
-                "İçten soğutmalı matkapla 8×D'ye kadar gagalama gerekmez.",
-            )
-            ld <= 3 -> L.t("No pecking needed (≤3×D). Use G81.", "Gagalama gerekmez (≤3×D). G81 kullanın.")
-            ld <= 5 -> L.t(
-                "Chip-break pecking (G73) every ≈1×D (${f.len(d)}).",
-                "Talaş kırma gagalaması (G73), her ≈1×D'de (${f.len(d)}).",
-            )
-            ld <= 10 -> L.t(
-                "Full-retract pecking (G83): first peck ≈2×D, then ≈1×D, decreasing with depth. " +
-                    "Consider a parabolic-flute drill or through-coolant.",
-                "Tam geri çekmeli gagalama (G83): ilk paso ≈2×D, sonra ≈1×D, derinlikle azaltarak. " +
-                    "Parabolik kanallı ya da içten soğutmalı matkap düşünün.",
-            )
-            else -> L.t(
-                "Deep hole (${f.num(ld)}×D): pilot hole 2×D with a stiff drill, then a long drill with through-coolant " +
-                    "or gun drilling; full-retract pecking otherwise.",
-                "Derin delik (${f.num(ld)}×D): rijit matkapla 2×D pilot delik, sonra içten soğutmalı uzun matkap " +
-                    "ya da namlu delme; değilse tam geri çekmeli gagalama.",
-            )
+            isReamer -> "No pecking. Ream in one pass and retract at feed (or rapid out if the finish allows)."
+            type == DrillType.SPOT -> "Spot to a chamfer ≈0.1–0.2 mm larger than the drill so the drill centres on the spot cone."
+            coolant && ld <= 8 -> "No pecking needed with through-coolant up to 8×D."
+            ld <= 3 -> "No pecking needed (≤3×D). Use G81."
+            ld <= 5 -> "Chip-break pecking (G73) every ≈1×D (${f.len(d)})."
+            ld <= 10 -> "Full-retract pecking (G83): first peck ≈2×D, then ≈1×D, decreasing with depth. " +
+                    "Consider a parabolic-flute drill or through-coolant."
+            else -> "Deep hole (${f.num(ld)}×D): pilot hole 2×D with a stiff drill, then a long drill with through-coolant " +
+                    "or gun drilling; full-retract pecking otherwise."
         }
 
         // --- Advice ----------------------------------------------------------------------------------
         if (power > available) {
             advice += Advice.danger(
-                L.t(
-                    "Needs ${f.power(power)} but only ${f.power(available)} is available — reduce feed or diameter.",
-                    "${f.power(power)} güç gerekiyor ama yalnızca ${f.power(available)} mevcut — ilerlemeyi veya çapı düşürün.",
-                ),
+                "Needs ${f.power(power)} but only ${f.power(available)} is available — reduce feed or diameter.",
             )
         } else if (power > 0.85 * available) {
-            advice += Advice.caution(powerShareText(L, power, available))
+            advice += Advice.caution(powerShareText(power, available))
         }
         if (thrust > 5000.0) {
             advice += Advice.caution(
-                L.t(
-                    "High thrust (${f.force(thrust)}): check workholding and spindle thrust rating.",
-                    "Yüksek eksenel kuvvet (${f.force(thrust)}): bağlamayı ve iş milinin eksenel yük sınırını kontrol edin.",
-                ),
+                "High thrust (${f.force(thrust)}): check workholding and spindle thrust rating.",
             )
         }
         if (type == DrillType.HSS_TWIST && m.hardnessHb > 300) {
             advice += Advice.caution(
-                L.t(
-                    "Use 135° split-point cobalt or carbide drills above ≈300 HB.",
-                    "≈300 HB üzerinde 135° split uçlu kobaltlı ya da karbür matkap kullanın.",
-                ),
+                "Use 135° split-point cobalt or carbide drills above ≈300 HB.",
             )
         }
         if (type == DrillType.INDEXABLE && ld > 4) {
             advice += Advice.caution(
-                L.t("Indexable drills are normally limited to 2–5×D.", "Kesici uçlu (U) matkaplar genelde 2–5×D derinlikle sınırlıdır."),
+                "Indexable drills are normally limited to 2–5×D.",
             )
         }
         if (type == DrillType.INDEXABLE && d < 12) {
-            advice += Advice.caution(L.t("Indexable drills start at ≈12 mm diameter.", "Kesici uçlu matkaplar ≈12 mm çaptan başlar."))
+            advice += Advice.caution("Indexable drills start at ≈12 mm diameter.")
         }
         if (!isReamer && type != DrillType.SPOT && type != DrillType.INDEXABLE && type.substrate == ToolMaterial.CARBIDE) {
             advice += Advice.info(
-                L.t(
-                    "Solid carbide drills self-centre: skip the spot drill or spot with ≥140° (142° spot drill).",
-                    "Karbür matkap kendini merkezler: punta şart değil; atacaksanız ≥140° (142° punta matkabı) kullanın.",
-                ),
+                "Solid carbide drills self-centre: skip the spot drill or spot with ≥140° (142° spot drill).",
             )
         }
         if (isReamer) {
             advice += Advice.info(
-                L.t(
-                    "Pre-drill to ${f.len(d0)} (stock ${f.len(d - d0)} on diameter) for a ${f.len(d)} reamer.",
-                    "${f.len(d)} rayba için ${f.len(d0)} ile ön delik açın (çapta ${f.len(d - d0)} rayba payı).",
-                ),
+                "Pre-drill to ${f.len(d0)} (stock ${f.len(d - d0)} on diameter) for a ${f.len(d)} reamer.",
             )
         }
         if (m.id == "n_brass") {
             advice += Advice.info(
-                L.t(
-                    "Brass: dub the cutting lips (zero rake) to stop the drill pulling in on breakthrough.",
-                    "Pirinç: delik çıkışında matkap çekmesin diye kesici ağızları köreltin (sıfır talaş açısı).",
-                ),
+                "Brass: dub the cutting lips (zero rake) to stop the drill pulling in on breakthrough.",
             )
         }
         val indexable = type == DrillType.INDEXABLE
@@ -300,9 +253,9 @@ object DrillingCalculator {
             ToolLife.referenceMinutes(substrate, insert = indexable, material = m), if (indexable) 0.3 else substrate.taylorN,
             vRef = vcRec, v = vc, hRef = fnClamped, h = fn,
         )
-        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText(L))
+        if (life.outsideModel) advice += Advice.info(toolLifeOutsideText())
         val holes = if (input.depth > 0) life.minutes / time else null
-        if (m.notes.isNotBlank()) advice += Advice.info(L.tx(m.notes))
+        if (m.notes.isNotBlank()) advice += Advice.info(m.notes)
 
         return DrillingResult(
             input = input, vcRecommended = vcRec, vc = vc, rpm = rpm, fn = fn, feed = feed,

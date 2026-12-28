@@ -74,31 +74,17 @@ class SmokeTest {
     @Test
     fun settingsOpen() {
         rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("Türkçe").assertIsDisplayed()
         rule.onNodeWithText("Milling machine").performScrollTo().assertIsDisplayed()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Milling").assertIsDisplayed()
     }
 
     @Test
-    fun turkishLanguageSwitch() {
-        rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("Türkçe").performClick()
-        rule.waitForIdle()
-        try {
-            rule.onNodeWithContentDescription("Geri").performClick()
-            rule.onNodeWithText("Frezeleme").assertIsDisplayed()
-            for (tab in listOf("DRILL", "TAP", "TURN", "REFERENCE", "MILL")) {
-                rule.onNodeWithTag("tab_$tab").performClick()
-                rule.waitForIdle()
-            }
-            rule.onNodeWithContentDescription("Ayarlar").performClick()
-        } finally {
-            // The preference is persisted, so restore English for the other tests.
-            rule.onNodeWithText("English").performClick()
-            rule.waitForIdle()
-        }
-        rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("Milling").assertIsDisplayed()
+    fun detailsOpenOnTap() {
+        rule.onNodeWithText("Mean side force").assertDoesNotExist()
+        rule.onNodeWithText("Forces & torque").performScrollTo().performClick()
+        rule.onNodeWithText("Mean side force").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("More options").performScrollTo().performClick()
+        rule.onNodeWithText("Climb milling").performScrollTo().assertIsDisplayed()
     }
 }

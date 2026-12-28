@@ -1,6 +1,5 @@
 package com.shopref.core.tooling
 
-import com.shopref.core.i18n.Lang
 import com.shopref.core.material.Family
 import com.shopref.core.material.Material
 
@@ -58,19 +57,10 @@ enum class ToolMaterial(
             PCD -> 1.0
         }
 
-    fun incompatibilityReason(m: Material, lang: Lang = Lang.EN): String? = when {
-        isHss && m.vcHss <= 0 -> lang.t(
-            "HSS is not suitable for ${m.name.lowercase()} — use carbide.",
-            "HSS, ${lang.tx(m.name)} için uygun değil — karbür kullanın.",
-        )
-        this == CERAMIC && millingSpeed(m) == null -> lang.t(
-            "Ceramic end mills are intended for nickel superalloys (and cast iron).",
-            "Seramik parmak frezeler nikel süper alaşımlar (ve döküm) içindir.",
-        )
-        this == PCD && millingSpeed(m) == null -> lang.t(
-            "PCD/diamond reacts with iron and titanium at cutting temperatures; use carbide.",
-            "PCD/elmas kesme sıcaklığında demir ve titanla reaksiyona girer; karbür kullanın.",
-        )
+    fun incompatibilityReason(m: Material): String? = when {
+        isHss && m.vcHss <= 0 -> "HSS is not suitable for ${m.name.lowercase()} — use carbide."
+        this == CERAMIC && millingSpeed(m) == null -> "Ceramic end mills are intended for nickel superalloys (and cast iron)."
+        this == PCD && millingSpeed(m) == null -> "PCD/diamond reacts with iron and titanium at cutting temperatures; use carbide."
         else -> null
     }
 }
@@ -96,16 +86,10 @@ enum class Coating(val label: String, val description: String) {
         return row[family.ordinal]
     }
 
-    fun incompatibilityReason(family: Family, lang: Lang = Lang.EN): String? = when {
+    fun incompatibilityReason(family: Family): String? = when {
         speedFactor(family) != null -> null
-        this == DIAMOND || this == DLC -> lang.t(
-            "Diamond-based coatings react with ferrous metals and titanium at cutting temperature.",
-            "Elmas esaslı kaplamalar kesme sıcaklığında demirli metaller ve titanla reaksiyona girer.",
-        )
-        else -> lang.t(
-            "$label is not recommended for ${family.label.lowercase()}.",
-            "${lang.tx(label)} kaplama ${lang.tx(family.label)} için önerilmez.",
-        )
+        this == DIAMOND || this == DLC -> "Diamond-based coatings react with ferrous metals and titanium at cutting temperature."
+        else -> "$label is not recommended for ${family.label.lowercase()}."
     }
 
     private companion object {
